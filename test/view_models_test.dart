@@ -138,6 +138,7 @@ void main() {
 
       await Future.delayed(Duration.zero);
       expect(container.read(bookmarkProvider), isEmpty);
+      expect(bookmarkRepo.getBookmarks(), isEmpty);
     });
 
     test('BookmarkListViewModel returns valid details', () async {

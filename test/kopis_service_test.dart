@@ -181,5 +181,22 @@ void main() {
 
       expect(() => service.getPerformanceDetail('PF123'), throwsException);
     });
+
+    test(
+      'getPerformanceDetail uses HTTPS and throws StateError when db missing',
+      () async {
+        Uri? capturedUri;
+        when(mockClient.get(any)).thenAnswer((invocation) async {
+          capturedUri = invocation.positionalArguments.first as Uri;
+          return http.Response.bytes(utf8.encode('<dbs></dbs>'), 200);
+        });
+
+        await expectLater(
+          () => service.getPerformanceDetail('MISSING_ID'),
+          throwsA(isA<StateError>()),
+        );
+        expect(capturedUri?.scheme, 'https');
+      },
+    );
   });
 }

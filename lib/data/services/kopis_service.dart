@@ -32,7 +32,7 @@ class KopisService {
       queryParams['signgucode'] = signgucode;
     }
 
-    final url = Uri.http(
+    final url = Uri.https(
       'kopis.or.kr',
       '/openApi/restful/pblprfr',
       queryParams,
@@ -42,10 +42,11 @@ class KopisService {
     if (response.statusCode == 200) {
       final document = XmlDocument.parse(utf8.decode(response.bodyBytes));
       final elements = document.findAllElements('db');
-      return elements.map((node) => Performance.fromXml(node)).toList();
-    } else {
-      throw Exception('Failed to load performances');
+      return elements.map(Performance.fromXml).toList();
     }
+    throw Exception(
+      'Failed to load performances (HTTP ${response.statusCode})',
+    );
   }
 
   Future<List<Performance>> getAllPerformancesByRegion({
@@ -72,17 +73,21 @@ class KopisService {
   }
 
   Future<PerformanceDetail> getPerformanceDetail(String id) async {
-    final url = Uri.http('kopis.or.kr', '/openApi/restful/pblprfr/$id', {
+    final url = Uri.https('kopis.or.kr', '/openApi/restful/pblprfr/$id', {
       'service': _apiKey,
     });
     final response = await _client.get(url);
 
     if (response.statusCode == 200) {
       final document = XmlDocument.parse(utf8.decode(response.bodyBytes));
-      final db = document.findAllElements('db').first;
+      final db = document.findAllElements('db').firstOrNull;
+      if (db == null) {
+        throw StateError('Performance not found in KOPIS: $id');
+      }
       return PerformanceDetail.fromXml(db);
-    } else {
-      throw Exception('Failed to load performance detail');
     }
+    throw Exception(
+      'Failed to load performance detail (HTTP ${response.statusCode})',
+    );
   }
 }

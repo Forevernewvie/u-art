@@ -86,7 +86,7 @@ class NotificationService {
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
       );
     } catch (e) {
-      debugPrint('Failed to schedule notification: \$e');
+      debugPrint('Failed to schedule notification: $e');
     }
   }
 

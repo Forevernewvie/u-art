@@ -33,11 +33,14 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   @override
   void initState() {
     super.initState();
-    _searchSubscription = _searchSubject.debounceTime(const Duration(milliseconds: 300)).listen((
-      query,
-    ) {
-      ref.read(searchViewModelProvider.notifier).search(query, _selectedGenre);
-    });
+    _searchSubscription = _searchSubject
+        .debounceTime(const Duration(milliseconds: 300))
+        .listen((query) {
+          if (!mounted) return;
+          ref
+              .read(searchViewModelProvider.notifier)
+              .search(query, _selectedGenre);
+        });
   }
 
   @override

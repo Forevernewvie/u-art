@@ -23,7 +23,7 @@ void main() {
 
       final jsonMap = original.toJson();
       expect(jsonMap['id'], 'PF_TEST_99');
-      expect(jsonMap['isSoldOut'], isFalse);
+      expect(jsonMap.containsKey('isSoldOut'), isFalse);
 
       final restored = Performance.fromJson(jsonMap);
       expect(restored.id, original.id);
@@ -34,7 +34,6 @@ void main() {
       expect(restored.posterUrl, original.posterUrl);
       expect(restored.genre, original.genre);
       expect(restored.state, '매진');
-      expect(restored.isSoldOut, isFalse);
       expect(restored.district, original.district);
     });
 
@@ -54,7 +53,6 @@ void main() {
         expect(perf.startDate, isEmpty);
         expect(perf.state, '공연예정');
         expect(perf.district, '전체');
-        expect(perf.isSoldOut, isFalse);
       },
     );
   });
@@ -299,7 +297,6 @@ void main() {
         ).thenAnswer((_) async => jointRecital);
 
         final result = await repo.getPerformanceDetail('PF_JOINT_RECITAL');
-        expect(result.isSoldOut, isFalse);
         expect(result.state, '공연중');
         expect(result.bookingLinks.first.name, '중구문화의전당 공식 안내');
       },
@@ -337,7 +334,6 @@ void main() {
         ).thenAnswer((_) async => naverDoc);
 
         final result = await repo.getPerformanceDetail('PF_BEAUTY_BEAST');
-        expect(result.isSoldOut, isFalse);
         expect(result.bookingLinks.first.name, '네이버N예약');
         expect(
           result.bookingLinks.first.url,
@@ -366,10 +362,22 @@ void main() {
           state: '공연예정',
           district: '중구',
           bookingLinks: [
-            BookingLink(name: '중구 홈', url: 'https://artscenter.junggu.ulsan.kr'),
-            BookingLink(name: '중구 홈 중복', url: 'https://artscenter.junggu.ulsan.kr/01_Menu/01.do'),
-            BookingLink(name: '인터파크 1', url: 'https://tickets.interpark.com/search?keyword=movie'),
-            BookingLink(name: '인터파크 1 중복', url: 'https://tickets.interpark.com/search?keyword=movie'),
+            BookingLink(
+              name: '중구 홈',
+              url: 'https://artscenter.junggu.ulsan.kr',
+            ),
+            BookingLink(
+              name: '중구 홈 중복',
+              url: 'https://artscenter.junggu.ulsan.kr/01_Menu/01.do',
+            ),
+            BookingLink(
+              name: '인터파크 1',
+              url: 'https://tickets.interpark.com/search?keyword=movie',
+            ),
+            BookingLink(
+              name: '인터파크 1 중복',
+              url: 'https://tickets.interpark.com/search?keyword=movie',
+            ),
           ],
           detailImages: [],
         );
@@ -380,10 +388,16 @@ void main() {
 
         final result = await repo.getPerformanceDetail('PF_DUPLICATE_TEST');
         expect(result.bookingLinks.first.name, '중구문화의전당 공식 안내');
-        expect(result.bookingLinks.first.url, 'https://artscenter.junggu.ulsan.kr/01_Menu/01.do');
+        expect(
+          result.bookingLinks.first.url,
+          'https://artscenter.junggu.ulsan.kr/01_Menu/01.do',
+        );
         // Total links should be 2: Junggu official link + 1 deduplicated Interpark link
         expect(result.bookingLinks.length, 2);
-        expect(result.bookingLinks[1].url, 'https://tickets.interpark.com/search?keyword=movie');
+        expect(
+          result.bookingLinks[1].url,
+          'https://tickets.interpark.com/search?keyword=movie',
+        );
       },
     );
   });

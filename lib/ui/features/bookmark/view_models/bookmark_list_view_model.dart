@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:u_art/data/models/performance.dart';
@@ -9,6 +10,8 @@ part 'bookmark_list_view_model.g.dart';
 
 @riverpod
 class BookmarkListViewModel extends _$BookmarkListViewModel {
+  static final DateFormat _dotDateFormat = DateFormat('yyyy.MM.dd');
+
   @override
   Future<List<PerformanceDetail>> build() async {
     return _fetchBookmarkedDetails();
@@ -18,30 +21,36 @@ class BookmarkListViewModel extends _$BookmarkListViewModel {
     final bookmarks = ref.watch(bookmarkProvider);
     if (bookmarks.isEmpty) return [];
 
-    final service = ref.read(uartApiServiceProvider);
-    final List<PerformanceDetail> details = [];
-    final List<String> expiredIds = [];
+    final repo = ref.read(performanceRepositoryProvider);
+    final nowStr = _dotDateFormat.format(DateTime.now());
 
-    final nowStr = DateFormat('yyyy.MM.dd').format(DateTime.now());
-
-    for (final id in bookmarks) {
-      try {
-        final detail = await service.getPerformanceDetail(id);
-        if (detail.endDate.compareTo(nowStr) < 0) {
-          expiredIds.add(id);
-        } else {
-          details.add(detail);
+    final fetched = await Future.wait(
+      bookmarks.map((id) async {
+        try {
+          return await repo.getPerformanceDetail(id);
+        } catch (e) {
+          debugPrint('Failed to fetch bookmarked performance $id: $e');
+          return null;
         }
-      } catch (e) {
-        // Ignored
+      }),
+    );
+
+    final details = <PerformanceDetail>[];
+    final expiredIds = <String>[];
+
+    for (final detail in fetched) {
+      if (detail == null) continue;
+      if (detail.endDate.compareTo(nowStr) < 0) {
+        expiredIds.add(detail.id);
+      } else {
+        details.add(detail);
       }
     }
 
     if (expiredIds.isNotEmpty) {
       Future.microtask(() {
-        for (final id in expiredIds) {
-          ref.read(bookmarkProvider.notifier).toggleBookmark(id);
-        }
+        if (!ref.mounted) return;
+        ref.read(bookmarkProvider.notifier).removeExpiredBookmarks(expiredIds);
       });
     }
 

@@ -199,7 +199,9 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('HomeScreen refresh indicator pulls and refreshes', (tester) async {
+  testWidgets('HomeScreen refresh indicator pulls and refreshes', (
+    tester,
+  ) async {
     final perf = Performance(
       id: '1',
       title: 'T',
@@ -215,9 +217,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          homeViewModelProvider.overrideWith(
-            () => MockHomeViewModel([perf]),
-          ),
+          homeViewModelProvider.overrideWith(() => MockHomeViewModel([perf])),
         ],
         child: const MaterialApp(home: HomeScreen()),
       ),
@@ -226,7 +226,11 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
 
-    await tester.fling(find.byType(CustomScrollView), const Offset(0, 300), 1000);
+    await tester.fling(
+      find.byType(CustomScrollView),
+      const Offset(0, 300),
+      1000,
+    );
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
   });

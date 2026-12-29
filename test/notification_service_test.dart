@@ -127,32 +127,35 @@ void main() {
       await service.scheduleD1Notification(detail);
     });
 
-    test('scheduleTicketOpenNotification schedules with inexactAllowWhileIdle', () async {
-      final detail = PerformanceDetail(
-        id: '1',
-        title: 'T',
-        startDate: '2099.01.01',
-        endDate: '2099.01.01',
-        venue: 'V',
-        cast: 'C',
-        runtime: 'R',
-        timeGuidance: 'TG',
-        ageLimit: 'A',
-        price: 'P',
-        posterUrl: 'P',
-        genre: 'G',
-        state: '공연예정',
-        district: '전체',
-        bookingLinks: [],
-        detailImages: [],
-      );
+    test(
+      'scheduleTicketOpenNotification schedules with inexactAllowWhileIdle',
+      () async {
+        final detail = PerformanceDetail(
+          id: '1',
+          title: 'T',
+          startDate: '2099.01.01',
+          endDate: '2099.01.01',
+          venue: 'V',
+          cast: 'C',
+          runtime: 'R',
+          timeGuidance: 'TG',
+          ageLimit: 'A',
+          price: 'P',
+          posterUrl: 'P',
+          genre: 'G',
+          state: '공연예정',
+          district: '전체',
+          bookingLinks: [],
+          detailImages: [],
+        );
 
-      await service.scheduleTicketOpenNotification(detail);
-      expect(
-        mockPlugin.lastScheduleMode,
-        equals(AndroidScheduleMode.inexactAllowWhileIdle),
-      );
-    });
+        await service.scheduleTicketOpenNotification(detail);
+        expect(
+          mockPlugin.lastScheduleMode,
+          equals(AndroidScheduleMode.inexactAllowWhileIdle),
+        );
+      },
+    );
 
     test('cancelNotification does not crash', () async {
       await service.cancelNotification('1');

@@ -74,7 +74,10 @@ void main() {
       () async {
         final mockService = MockUartApiService();
         final mockKopis = MockKopisService();
-        final repo = PerformanceRepository(mockService, kopisService: mockKopis);
+        final repo = PerformanceRepository(
+          mockService,
+          kopisService: mockKopis,
+        );
 
         final p = Performance(
           id: 'PF_SEARCH_01',
@@ -97,13 +100,13 @@ void main() {
         ).thenAnswer((_) async => []);
 
         final container = ProviderContainer(
-          overrides: [
-            performanceRepositoryProvider.overrideWithValue(repo),
-          ],
+          overrides: [performanceRepositoryProvider.overrideWithValue(repo)],
         );
 
         // Wait for build() to complete with empty list
-        final initialList = await container.read(searchViewModelProvider.future);
+        final initialList = await container.read(
+          searchViewModelProvider.future,
+        );
         expect(initialList, isEmpty);
 
         // Next call during search should return performances
@@ -147,15 +150,16 @@ void main() {
           state: '공연예정',
           district: '중구',
           bookingLinks: [], // Empty booking links
-          detailImages: [], // Empty detail images to render Junggu info banner (lines 237-242)
+          detailImages:
+              [], // Empty detail images to render Junggu info banner (lines 237-242)
         );
 
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
-              detailViewModelProvider('DETAIL_NO_BOOKING').overrideWith(
-                () => MockDetailViewModel(detailNoBooking),
-              ),
+              detailViewModelProvider(
+                'DETAIL_NO_BOOKING',
+              ).overrideWith(() => MockDetailViewModel(detailNoBooking)),
               bookmarkProvider.overrideWith(() => MockBookmarkNotifier([])),
             ],
             child: const MaterialApp(
@@ -168,10 +172,7 @@ void main() {
 
         // Verify Junggu banner info is rendered (lines 237-242)
         expect(find.text('공연 상세 안내'), findsOneWidget);
-        expect(
-          find.textContaining('중구문화의전당 공식 공연입니다'),
-          findsOneWidget,
-        );
+        expect(find.textContaining('중구문화의전당 공식 공연입니다'), findsOneWidget);
 
         // Verify bottom button label for no booking
         final noBookingBtn = find.text('현장 발권 / 공연장 문의 요망');
@@ -236,9 +237,9 @@ void main() {
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
-              detailViewModelProvider('DETAIL_MULTI_BOOKING').overrideWith(
-                () => MockDetailViewModel(detailMultiBooking),
-              ),
+              detailViewModelProvider(
+                'DETAIL_MULTI_BOOKING',
+              ).overrideWith(() => MockDetailViewModel(detailMultiBooking)),
               bookmarkProvider.overrideWith(() => MockBookmarkNotifier([])),
             ],
             child: const MaterialApp(
@@ -415,14 +416,18 @@ void main() {
           genre: '',
           state: '공연예정',
           district: '남구',
-          bookingLinks: [BookingLink(name: '인터파크', url: 'http://interpark.com')],
+          bookingLinks: [
+            BookingLink(name: '인터파크', url: 'http://interpark.com'),
+          ],
           detailImages: [],
         );
 
-        when(mockService.getPerformanceDetail('PF_ENRICH_PRICE'))
-            .thenAnswer((_) async => primaryDetail);
-        when(mockKopis.getPerformanceDetail('PF_ENRICH_PRICE'))
-            .thenAnswer((_) async => kopisDetail1);
+        when(
+          mockService.getPerformanceDetail('PF_ENRICH_PRICE'),
+        ).thenAnswer((_) async => primaryDetail);
+        when(
+          mockKopis.getPerformanceDetail('PF_ENRICH_PRICE'),
+        ).thenAnswer((_) async => kopisDetail1);
 
         final res1 = await repository.getPerformanceDetail('PF_ENRICH_PRICE');
         expect(res1.price, '전석 25,000원');
@@ -447,8 +452,9 @@ void main() {
           detailImages: [],
         );
 
-        when(mockKopis.getPerformanceDetail('PF_ENRICH_PRICE'))
-            .thenAnswer((_) async => kopisDetail2);
+        when(
+          mockKopis.getPerformanceDetail('PF_ENRICH_PRICE'),
+        ).thenAnswer((_) async => kopisDetail2);
 
         final res2 = await repository.getPerformanceDetail('PF_ENRICH_PRICE');
         expect(res2.price, '전석 25,000원');
@@ -502,10 +508,12 @@ void main() {
           detailImages: [],
         );
 
-        when(mockService.getPerformanceDetail('PF_ENRICH_LINKS'))
-            .thenAnswer((_) async => primaryDetail);
-        when(mockKopis.getPerformanceDetail('PF_ENRICH_LINKS'))
-            .thenAnswer((_) async => kopisDetail);
+        when(
+          mockService.getPerformanceDetail('PF_ENRICH_LINKS'),
+        ).thenAnswer((_) async => primaryDetail);
+        when(
+          mockKopis.getPerformanceDetail('PF_ENRICH_LINKS'),
+        ).thenAnswer((_) async => kopisDetail);
 
         final res = await repository.getPerformanceDetail('PF_ENRICH_LINKS');
         expect(res.bookingLinks, originalLinks);
@@ -559,10 +567,12 @@ void main() {
           detailImages: ['http://kopis.or.kr/kopis_image.jpg'],
         );
 
-        when(mockService.getPerformanceDetail('PF_ENRICH_IMAGES'))
-            .thenAnswer((_) async => primaryDetail);
-        when(mockKopis.getPerformanceDetail('PF_ENRICH_IMAGES'))
-            .thenAnswer((_) async => kopisDetail);
+        when(
+          mockService.getPerformanceDetail('PF_ENRICH_IMAGES'),
+        ).thenAnswer((_) async => primaryDetail);
+        when(
+          mockKopis.getPerformanceDetail('PF_ENRICH_IMAGES'),
+        ).thenAnswer((_) async => kopisDetail);
 
         final res = await repository.getPerformanceDetail('PF_ENRICH_IMAGES');
         expect(res.detailImages, originalImages);
@@ -571,7 +581,9 @@ void main() {
   });
 
   group('Coverage Boost: UI errorWidgets and Riverpod boilerplate', () {
-    testWidgets('HomeScreen errorWidgets render fallback icons', (tester) async {
+    testWidgets('HomeScreen errorWidgets render fallback icons', (
+      tester,
+    ) async {
       final perf = Performance(
         id: '1',
         title: 'T',
@@ -587,9 +599,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            homeViewModelProvider.overrideWith(
-              () => MockHomeViewModel([perf]),
-            ),
+            homeViewModelProvider.overrideWith(() => MockHomeViewModel([perf])),
           ],
           child: const MaterialApp(home: HomeScreen()),
         ),
@@ -610,7 +620,9 @@ void main() {
       }
     });
 
-    testWidgets('SearchScreen errorWidget renders fallback icon', (tester) async {
+    testWidgets('SearchScreen errorWidget renders fallback icon', (
+      tester,
+    ) async {
       final perf = Performance(
         id: '1',
         title: 'T',
@@ -649,7 +661,9 @@ void main() {
       }
     });
 
-    testWidgets('BookmarkScreen errorWidget renders fallback icon', (tester) async {
+    testWidgets('BookmarkScreen errorWidget renders fallback icon', (
+      tester,
+    ) async {
       final detail = PerformanceDetail(
         id: '1',
         title: 'T',

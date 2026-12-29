@@ -219,6 +219,8 @@ class DetailScreen extends ConsumerWidget {
                                   imageUrl: url,
                                   width: double.infinity,
                                   fit: BoxFit.cover,
+                                  errorWidget: (context, url, error) =>
+                                      const SizedBox.shrink(),
                                 ),
                               ),
                             ),
@@ -454,8 +456,11 @@ class DetailScreen extends ConsumerWidget {
     );
   }
 
-  void _launchUrl(String urlString) async {
-    final uri = Uri.parse(urlString);
+  Future<void> _launchUrl(String urlString) async {
+    final uri = Uri.tryParse(urlString);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return;
+    }
     if (await canLaunchUrl(uri)) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     }
