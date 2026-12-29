@@ -56,7 +56,7 @@ void main() {
     });
 
     test('scheduleD1Notification skips past date', () async {
-      final detail = const PerformanceDetail(
+      const detail = PerformanceDetail(
         id: '1',
         title: 'T',
         startDate: '2000.01.01',
