@@ -21,7 +21,7 @@ class MockNotificationService extends NotificationService {
   int cancelCount = 0;
 
   @override
-  Future<void> initialize() async {}
+  Future<void> initialize({bool requestPermissions = true}) async {}
 
   @override
   Future<void> cancelNotification(String id) async {

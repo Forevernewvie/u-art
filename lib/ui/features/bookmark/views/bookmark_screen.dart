@@ -156,29 +156,41 @@ class BookmarkScreen extends ConsumerWidget {
           );
         },
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, stack) => Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const ExcludeSemantics(
-                child: Icon(
-                  Icons.error_outline,
-                  size: 64,
-                  color: Colors.white54,
+        error: (err, stack) => RefreshIndicator(
+          onRefresh: () => ref.refresh(bookmarkListViewModelProvider.future),
+          child: CustomScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const ExcludeSemantics(
+                        child: Icon(
+                          Icons.error_outline,
+                          size: 64,
+                          color: Colors.white54,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Semantics(
+                        container: true,
+                        liveRegion: true,
+                        child: const Text(
+                          '찜 목록을 불러오는 중 오류가 발생했습니다.',
+                          style: TextStyle(color: Colors.white70),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () =>
+                            ref.invalidate(bookmarkListViewModelProvider),
+                        child: const Text('새로고침'),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(height: 16),
-              Semantics(
-                container: true,
-                liveRegion: true,
-                child: const Text(
-                  '찜 목록을 불러오는 중 오류가 발생했습니다.',
-                  style: TextStyle(color: Colors.white70),
-                ),
-              ),
-              TextButton(
-                onPressed: () => ref.invalidate(bookmarkListViewModelProvider),
-                child: const Text('새로고침'),
               ),
             ],
           ),

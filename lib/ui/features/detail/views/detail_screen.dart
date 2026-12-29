@@ -29,10 +29,7 @@ class DetailScreen extends ConsumerWidget {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        leading: Padding(
-          padding: const EdgeInsets.all(6),
-          child: BackButton(color: Colors.white, style: overlayButtonStyle),
-        ),
+        leading: BackButton(style: overlayButtonStyle),
         actions: [
           if (state.value case final PerformanceDetail detail)
             Builder(
@@ -211,7 +208,7 @@ class DetailScreen extends ConsumerWidget {
                               '관람연령',
                               detail.ageLimit.trim().isNotEmpty
                                   ? detail.ageLimit
-                                  : '전체관람가',
+                                  : '공연장 문의',
                             ),
                             _buildInfoRow(
                               context,
@@ -367,11 +364,11 @@ class DetailScreen extends ConsumerWidget {
                       icon: ExcludeSemantics(
                         child: Icon(
                           hasBooking
-                              ? (detail.bookingLinks.any(
-                                      (l) =>
-                                          l.name.contains('안내') ||
-                                          l.name.contains('공식'),
-                                    )
+                              ? (detail.bookingLinks.length == 1 &&
+                                        (detail.bookingLinks.first.name
+                                                .contains('안내') ||
+                                            detail.bookingLinks.first.name
+                                                .contains('홈페이지'))
                                     ? Icons.open_in_new
                                     : Icons.confirmation_number)
                               : Icons.info_outline,
@@ -555,12 +552,14 @@ class DetailScreen extends ConsumerWidget {
               child: Icon(Icons.info_outline, color: Color(0xFF64FFDA)),
             ),
             SizedBox(width: 8),
-            Text(
-              '예매 안내',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
+            Flexible(
+              child: Text(
+                '예매 안내',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
           ],

@@ -2,10 +2,14 @@ const String _defaultPriceFallback = '공연장/기획사 문의';
 const Set<String> _httpsUpgradeHosts = {
   'www.ticketlink.co.kr',
   'ticketlink.co.kr',
+  'm.ticketlink.co.kr',
   'ticket.interpark.com',
   'tickets.interpark.com',
+  'nol.interpark.com',
   'booking.naver.com',
+  'm.booking.naver.com',
   'ticket.yes24.com',
+  'm.yes24.com',
   'www.kopis.or.kr',
   'kopis.or.kr',
   'www.ulsan.go.kr',
@@ -69,11 +73,22 @@ String normalizeMediaUrl(String raw) {
   final scheme = uri.scheme.toLowerCase();
   if (scheme != 'http' && scheme != 'https') return '';
   final host = uri.host.toLowerCase();
+  if (host.isEmpty) return '';
   if (host == 'www.kopis.or.kr' || host == 'kopis.or.kr') {
-    return uri.replace(scheme: 'https', host: 'kopis.or.kr').toString();
+    return uri
+        .replace(scheme: 'https', host: 'kopis.or.kr', port: null)
+        .toString();
   }
   if (scheme == 'http' && _httpsUpgradeHosts.contains(host)) {
-    return uri.replace(scheme: 'https', host: host).toString();
+    return uri
+        .replace(
+          scheme: 'https',
+          host: host,
+          port: (uri.hasPort && uri.port == 80)
+              ? null
+              : (uri.hasPort ? uri.port : null),
+        )
+        .toString();
   }
   return uri.replace(scheme: scheme, host: host).toString();
 }
@@ -89,7 +104,15 @@ String normalizeBookingUrl(String raw) {
   final host = uri.host.toLowerCase();
   if (host.isEmpty) return '';
   if (scheme == 'http' && _httpsUpgradeHosts.contains(host)) {
-    return uri.replace(scheme: 'https', host: host).toString();
+    return uri
+        .replace(
+          scheme: 'https',
+          host: host,
+          port: (uri.hasPort && uri.port == 80)
+              ? null
+              : (uri.hasPort ? uri.port : null),
+        )
+        .toString();
   }
   return uri.replace(scheme: scheme, host: host).toString();
 }
@@ -177,8 +200,10 @@ class Performance {
         : rawDistrict;
     final stateStr = _cleanString(json['state']);
 
+    final rawId = _cleanString(json['id']);
+    final id = rawId.isNotEmpty ? rawId : _cleanString(json['kopisId']);
     return Performance(
-      id: _cleanString(json['id'] ?? json['kopisId']),
+      id: id,
       title: _cleanString(json['title']),
       startDate: _cleanString(json['startDate']).replaceAll('-', '.'),
       endDate: _cleanString(json['endDate']).replaceAll('-', '.'),
@@ -278,8 +303,10 @@ class PerformanceDetail {
     final rawCast = _cleanString(json['cast']);
     final rawAge = _cleanString(json['ageLimit']);
 
+    final rawId = _cleanString(json['id']);
+    final id = rawId.isNotEmpty ? rawId : _cleanString(json['kopisId']);
     return PerformanceDetail(
-      id: _cleanString(json['id'] ?? json['kopisId']),
+      id: id,
       title: _cleanString(json['title']),
       startDate: _cleanString(json['startDate']).replaceAll('-', '.'),
       endDate: _cleanString(json['endDate']).replaceAll('-', '.'),
@@ -287,7 +314,7 @@ class PerformanceDetail {
       cast: rawCast.isNotEmpty ? rawCast : '출연진 정보 없음',
       runtime: _cleanString(json['runtime']),
       timeGuidance: _cleanString(json['timeGuidance']),
-      ageLimit: rawAge.isNotEmpty ? rawAge : '전체관람가',
+      ageLimit: rawAge.isNotEmpty ? rawAge : '공연장 문의',
       price: _normalizePrice(json['price']),
       posterUrl: normalizeMediaUrl(_cleanString(json['posterUrl'])),
       genre: _cleanString(json['genre']),

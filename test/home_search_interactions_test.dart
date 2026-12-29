@@ -244,8 +244,9 @@ class MockHomeViewModel extends HomeViewModel {
   @override
   Future<List<Performance>> build() async => _data;
   @override
-  Future<void> refresh() async {
+  Future<String?> refresh() async {
     state = AsyncData(_data);
+    return null;
   }
 }
 
@@ -253,7 +254,7 @@ class MockHomeViewModelError extends HomeViewModel {
   @override
   Future<List<Performance>> build() async => throw Exception('error');
   @override
-  Future<void> refresh() async {}
+  Future<String?> refresh() async => null;
 }
 
 class MockSearchViewModel extends SearchViewModel {
@@ -271,8 +272,9 @@ class MockSearchViewModel extends SearchViewModel {
   }
 
   @override
-  Future<void> refresh() async {
+  Future<String?> refresh() async {
     state = AsyncData(_data);
+    return null;
   }
 }
 
@@ -280,5 +282,5 @@ class MockSearchViewModelError extends SearchViewModel {
   @override
   Future<List<Performance>> build() async => throw Exception('error');
   @override
-  Future<void> refresh() async {}
+  Future<String?> refresh() async => null;
 }

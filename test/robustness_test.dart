@@ -430,11 +430,28 @@ void main() {
             },
           ],
         });
-        expect(detail.ageLimit, '전체관람가');
+        expect(detail.ageLimit, '공연장 문의');
         expect(detail.cast, '출연진 정보 없음');
         expect(detail.district, '남구');
         expect(detail.detailImages, ['https://kopis.or.kr/a.jpg']);
         expect(detail.bookingLinks.length, 1);
+        expect(
+          normalizeMediaUrl('http://www.kopis.or.kr:80/a.jpg'),
+          'https://kopis.or.kr/a.jpg',
+        );
+        expect(
+          normalizeBookingUrl('http://www.ticketlink.co.kr:80/product/1'),
+          'https://www.ticketlink.co.kr/product/1',
+        );
+        expect(normalizeMediaUrl('http:///foo'), '');
+        expect(
+          Performance.fromJson({
+            'id': '',
+            'kopisId': 'PF_FALLBACK',
+            'title': '백업 ID',
+          }).id,
+          'PF_FALLBACK',
+        );
       },
     );
   });

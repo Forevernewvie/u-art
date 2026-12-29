@@ -14,7 +14,7 @@ from crawlers.base_crawler import (
 
 JUNGGU_BASE_URL = "https://artscenter.junggu.ulsan.kr"
 JUNGGU_LIST_URL = f"{JUNGGU_BASE_URL}/01_Menu/01.do"
-_EGOV_SELECT_RE = re.compile(r"fn_egov_select\(\s*['\"]([A-Za-z0-9]+)['\"]\s*\)")
+_EGOV_SELECT_RE = re.compile(r"fn_egov_select\(\s*['\"]([A-Za-z0-9_-]+)['\"](?:\s*,|\s*\))")
 
 
 def _format_junggu_venue(sub_venue: str) -> str:

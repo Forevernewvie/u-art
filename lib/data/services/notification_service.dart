@@ -9,12 +9,17 @@ final notificationServiceProvider = Provider<NotificationService>((ref) {
   return NotificationService();
 });
 
-/// Deterministic positive 31-bit FNV-1a notification ID derived from performance ID.
+/// Deterministic positive 31-bit FNV-1a notification ID (JS-safe precision).
 int stableNotificationId(String performanceId) {
   int hash = 0x811c9dc5;
   for (final unit in performanceId.codeUnits) {
     hash ^= unit;
-    hash = (hash * 0x01000193) & 0x7fffffff;
+    // Split 16-bit multiply avoids exceeding JS MAX_SAFE_INTEGER on web builds
+    final lo = hash & 0xffff;
+    final hi = (hash >>> 16) & 0xffff;
+    hash =
+        ((lo * 0x0193) + (((hi * 0x0193 + lo * 0x0100) & 0xffff) << 16)) &
+        0x7fffffff;
   }
   return hash == 0 ? 1 : hash;
 }
@@ -22,20 +27,45 @@ int stableNotificationId(String performanceId) {
 class NotificationService {
   final FlutterLocalNotificationsPlugin _plugin;
   bool _initialized = false;
+  bool _permissionsRequested = false;
+  Future<void>? _initFuture;
 
   NotificationService({FlutterLocalNotificationsPlugin? plugin})
     : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
 
-  Future<void> initialize() async {
-    if (_initialized) return;
+  Future<void> initialize({bool requestPermissions = true}) async {
+    if (!_initialized) {
+      _initFuture ??= _doInitialize();
+      await _initFuture;
+    }
+    if (requestPermissions && !_permissionsRequested && !kIsWeb) {
+      _permissionsRequested = true;
+      await _plugin
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >()
+          ?.requestNotificationsPermission();
+      await _plugin
+          .resolvePlatformSpecificImplementation<
+            IOSFlutterLocalNotificationsPlugin
+          >()
+          ?.requestPermissions(alert: true, badge: true, sound: true);
+    }
+  }
 
+  Future<void> _doInitialize() async {
     tz.initializeTimeZones();
     tz.setLocalLocation(tz.getLocation('Asia/Seoul'));
 
     const AndroidInitializationSettings initializationSettingsAndroid =
         AndroidInitializationSettings('@mipmap/launcher_icon');
+    // Never request OS permissions silently during init (e.g. cold-start unbookmark)
     const DarwinInitializationSettings initializationSettingsDarwin =
-        DarwinInitializationSettings();
+        DarwinInitializationSettings(
+          requestAlertPermission: false,
+          requestBadgePermission: false,
+          requestSoundPermission: false,
+        );
     const InitializationSettings initializationSettings =
         InitializationSettings(
           android: initializationSettingsAndroid,
@@ -43,21 +73,12 @@ class NotificationService {
         );
 
     await _plugin.initialize(settings: initializationSettings);
-
-    if (!kIsWeb) {
-      await _plugin
-          .resolvePlatformSpecificImplementation<
-            AndroidFlutterLocalNotificationsPlugin
-          >()
-          ?.requestNotificationsPermission();
-    }
-
     _initialized = true;
   }
 
   Future<void> cancelNotification(String id) async {
     try {
-      await initialize();
+      await initialize(requestPermissions: false);
       await _plugin.cancel(id: stableNotificationId(id));
     } catch (e) {
       if (kDebugMode) {
@@ -67,7 +88,7 @@ class NotificationService {
   }
 
   Future<void> scheduleD1Notification(PerformanceDetail detail) async {
-    await initialize();
+    await initialize(requestPermissions: true);
 
     try {
       if (detail.state == '공연취소') return;

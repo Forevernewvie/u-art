@@ -57,6 +57,7 @@ class SearchViewModel extends _$SearchViewModel {
   List<Performance> _cachedAllPerformances = [];
   bool _hasLoaded = false;
   Future<List<Performance>>? _inFlightLoad;
+  int _loadEpoch = 0;
   int _requestSeq = 0;
   String _lastQuery = '';
   String _lastGenre = '전체';
@@ -84,12 +85,15 @@ class SearchViewModel extends _$SearchViewModel {
     if (!forceRefresh && _inFlightLoad != null) {
       return _inFlightLoad!;
     }
+    final epoch = ++_loadEpoch;
     final future = _loadAllUlsanPerformances(forceRefresh: forceRefresh);
     _inFlightLoad = future;
     try {
       final result = await future;
-      _cachedAllPerformances = result;
-      _hasLoaded = true;
+      if (epoch == _loadEpoch) {
+        _cachedAllPerformances = result;
+        _hasLoaded = true;
+      }
       return result;
     } finally {
       if (identical(_inFlightLoad, future)) {
@@ -143,21 +147,37 @@ class SearchViewModel extends _$SearchViewModel {
     }
   }
 
-  Future<void> refresh() async {
-    if (!ref.mounted) return;
-    final seq = ++_requestSeq;
+  Future<String?> refresh() async {
+    if (!ref.mounted) return null;
     if (!state.hasValue) {
       state = const AsyncValue.loading();
     }
     final res = await AsyncValue.guard(() async {
-      final loaded = await _ensureLoaded(forceRefresh: true);
-      return _filterPerformances(loaded, _lastQuery, _lastGenre, _lastDistrict);
+      await _ensureLoaded(forceRefresh: true);
+      return _filterPerformances(
+        _cachedAllPerformances,
+        _lastQuery,
+        _lastGenre,
+        _lastDistrict,
+      );
     });
-    if (!ref.mounted || seq != _requestSeq) return;
+    if (!ref.mounted) return null;
     if (res.hasError && state.hasValue) {
-      return;
+      return '최신 공연 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.';
     }
-    state = res;
+    if (res.hasValue) {
+      state = AsyncValue.data(
+        _filterPerformances(
+          _cachedAllPerformances,
+          _lastQuery,
+          _lastGenre,
+          _lastDistrict,
+        ),
+      );
+    } else {
+      state = res;
+    }
+    return null;
   }
 
   List<Performance> _filterPerformances(

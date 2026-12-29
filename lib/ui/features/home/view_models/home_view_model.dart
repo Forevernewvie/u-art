@@ -15,7 +15,7 @@ class HomeViewModel extends _$HomeViewModel {
     return repo.getUpcomingPerformances();
   }
 
-  Future<void> refresh() async {
+  Future<String?> refresh() async {
     final seq = ++_refreshSeq;
     // Keep previous data visible while refreshing so RefreshIndicator stays mounted
     if (!state.hasValue) {
@@ -25,10 +25,11 @@ class HomeViewModel extends _$HomeViewModel {
       final repo = ref.read(performanceRepositoryProvider);
       return repo.getUpcomingPerformances(forceRefresh: true);
     });
-    if (!ref.mounted || seq != _refreshSeq) return;
+    if (!ref.mounted || seq != _refreshSeq) return null;
     if (res.hasError && state.hasValue) {
-      return;
+      return '최신 공연 정보를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.';
     }
     state = res;
+    return null;
   }
 }

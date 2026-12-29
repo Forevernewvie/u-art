@@ -1,6 +1,6 @@
 import re
 from datetime import datetime
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 from bs4 import BeautifulSoup
 from crawlers.base_crawler import (
     BaseCrawler,
@@ -119,7 +119,12 @@ class UcacCrawler(BaseCrawler):
                     ],
                 }
 
-                if "per_sn=" in booking_url and booking_url != UCAC_LIST_URL:
+                booking_host = (urlparse(booking_url).hostname or "").lower()
+                if (
+                    "per_sn=" in booking_url
+                    and booking_url != UCAC_LIST_URL
+                    and (booking_host == "ulsan.go.kr" or booking_host.endswith(".ulsan.go.kr"))
+                ):
                     try:
                         meta = self._fetch_detail_meta(session, booking_url)
                         perf.update(meta)

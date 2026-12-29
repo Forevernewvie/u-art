@@ -146,7 +146,7 @@ describe('U-Art Node.js API (ESM / Express 5 / Mongoose 9)', () => {
 
     assert.equal(res.status, 200);
     assert.deepEqual(res.body, sampleDocs);
-    assert.deepEqual(capturedSort, { startDate: 1 });
+    assert.deepEqual(capturedSort, { startDate: 1, id: 1 });
     assert.equal(capturedSkip, 10);
     assert.equal(capturedLimit, 10);
     assert.equal(capturedMaxTime, 5000);

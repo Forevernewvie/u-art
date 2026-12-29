@@ -46,6 +46,13 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     });
   }
 
+  Future<void> _handleRefresh() async {
+    final err = await ref.read(searchViewModelProvider.notifier).refresh();
+    if (err != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(searchViewModelProvider);
@@ -166,8 +173,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               data: (performances) {
                 if (performances.isEmpty) {
                   return RefreshIndicator(
-                    onRefresh: () =>
-                        ref.read(searchViewModelProvider.notifier).refresh(),
+                    onRefresh: _handleRefresh,
                     child: CustomScrollView(
                       physics: const AlwaysScrollableScrollPhysics(),
                       slivers: [
@@ -232,9 +238,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                     ),
                     Expanded(
                       child: RefreshIndicator(
-                        onRefresh: () => ref
-                            .read(searchViewModelProvider.notifier)
-                            .refresh(),
+                        onRefresh: _handleRefresh,
                         child: ListView.builder(
                           physics: const AlwaysScrollableScrollPhysics(),
                           keyboardDismissBehavior:
@@ -331,8 +335,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               },
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (err, stack) => RefreshIndicator(
-                onRefresh: () =>
-                    ref.read(searchViewModelProvider.notifier).refresh(),
+                onRefresh: _handleRefresh,
                 child: CustomScrollView(
                   physics: const AlwaysScrollableScrollPhysics(),
                   slivers: [

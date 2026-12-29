@@ -118,7 +118,7 @@ class KopisCrawler(BaseCrawler):
 
         today = now_kst()
         stdate = today.strftime("%Y%m%d")
-        eddate = (today + timedelta(days=90)).strftime("%Y%m%d")
+        eddate = (today + timedelta(days=120)).strftime("%Y%m%d")
 
         with create_retry_session("Mozilla/5.0 (compatible; U-Art/2.0)") as session:
             for cpage in range(1, MAX_PAGES + 1):

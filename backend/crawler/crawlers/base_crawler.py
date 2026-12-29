@@ -21,10 +21,14 @@ HTTPS_UPGRADE_HOSTS = frozenset(
     {
         "www.ticketlink.co.kr",
         "ticketlink.co.kr",
+        "m.ticketlink.co.kr",
         "ticket.interpark.com",
         "tickets.interpark.com",
+        "nol.interpark.com",
         "booking.naver.com",
+        "m.booking.naver.com",
         "ticket.yes24.com",
+        "m.yes24.com",
         "www.kopis.or.kr",
         "kopis.or.kr",
         "www.ulsan.go.kr",
@@ -33,7 +37,9 @@ HTTPS_UPGRADE_HOSTS = frozenset(
     }
 )
 VALID_DISTRICTS = frozenset({"중구", "남구", "북구", "동구", "울주군"})
-_PART_MARKER_RE = re.compile(r"\((오전|오후|저녁|낮|밤|마티네|\d+부)\)")
+_PART_MARKER_RE = re.compile(
+    r"[\[(](오전|오후|저녁|낮|밤|마티네|\d+부|\d+회차?|\d{1,2}:\d{2}|(?:오전|오후)\s*\d+시)[\])]"
+)
 _TITLE_STOPWORDS = frozenset(
     {
         "울산",
@@ -53,8 +59,21 @@ _TITLE_STOPWORDS = frozenset(
         "음악회",
         "뮤지컬",
         "연극",
+        "발레",
+        "오페라",
+        "클래식",
+        "국악",
+        "무용",
+        "가족",
+        "갈라",
+        "겨울",
+        "여름",
+        "가을",
+        "봄",
         "어린이",
+        "어린이 뮤지컬",
         "어린이뮤지컬",
+        "가족 뮤지컬",
         "대공연장",
         "소공연장",
         "함월홀",
@@ -134,6 +153,7 @@ def _safe_parse_http_url(url: str):
         return None
     try:
         parsed = urlparse(cleaned)
+        _ = parsed.port  # validate port eagerly (urlparse defers ValueError)
     except ValueError:
         return None
     scheme = parsed.scheme.lower()
@@ -149,13 +169,16 @@ def normalize_media_url(url: str) -> str:
         return ""
     scheme = parsed.scheme.lower()
     hostname = (parsed.hostname or "").lower()
-    port_suffix = f":{parsed.port}" if parsed.port else ""
+    port = parsed.port
     if hostname in ("www.kopis.or.kr", "kopis.or.kr"):
         hostname = "kopis.or.kr"
         scheme = "https"
-        port_suffix = ""
+        port = None
     elif scheme == "http" and hostname in HTTPS_UPGRADE_HOSTS:
         scheme = "https"
+        if port == 80:
+            port = None
+    port_suffix = f":{port}" if port else ""
     netloc = f"{hostname}{port_suffix}"
     return urlunparse((scheme, netloc, parsed.path, parsed.params, parsed.query, parsed.fragment))
 
@@ -167,9 +190,12 @@ def normalize_booking_url(url: str) -> str:
         return ""
     scheme = parsed.scheme.lower()
     hostname = (parsed.hostname or "").lower()
-    port_suffix = f":{parsed.port}" if parsed.port else ""
+    port = parsed.port
     if scheme == "http" and hostname in HTTPS_UPGRADE_HOSTS:
         scheme = "https"
+        if port == 80:
+            port = None
+    port_suffix = f":{port}" if port else ""
     netloc = f"{hostname}{port_suffix}"
     return urlunparse((scheme, netloc, parsed.path, parsed.params, parsed.query, parsed.fragment))
 
@@ -235,17 +261,19 @@ def canonical_date(d_str: str) -> str:
 
 
 def parse_date_range(raw_date: str, today: datetime | None = None) -> tuple[str, str]:
-    """Parses date range strings cleanly (incl. Dec->Jan rollover & short M.D forms)."""
+    """Parses date range strings cleanly (incl. Dec->Jan/leap rollover & weekday parens)."""
     if not raw_date or not isinstance(raw_date, str):
         return "", ""
     ref = today or now_kst()
-    normalized = " ".join(raw_date.replace("\xa0", " ").split())
+    # Strip parenthesized weekday annotations like "(수~금)" BEFORE splitting on "~"
+    without_parens = re.sub(r"\([^)]*\)", "", raw_date.replace("\xa0", " "))
+    normalized = " ".join(without_parens.split())
     parts = [p.strip() for p in normalized.split("~") if p.strip()]
     if not parts:
         return "", ""
 
     def _parse_short_md(token: str) -> tuple[int, int] | None:
-        cleaned = re.sub(r"\([^)]*\)", "", token.strip()).rstrip(".").strip()
+        cleaned = token.strip().rstrip(".").strip()
         m = re.match(r"^(\d{1,2})[.\-/]\s*(\d{1,2})$", cleaned)
         if not m:
             return None
@@ -256,8 +284,9 @@ def parse_date_range(raw_date: str, today: datetime | None = None) -> tuple[str,
         md = _parse_short_md(parts[0])
         if not md:
             return "", ""
+        sy_guess = ref.year + 1 if (ref.month >= 11 and md[0] <= 2) else ref.year
         try:
-            s_obj = date(ref.year, md[0], md[1])
+            s_obj = date(sy_guess, md[0], md[1])
             start_date = f"{s_obj.year:04d}.{s_obj.month:02d}.{s_obj.day:02d}"
         except ValueError:
             return "", ""
@@ -272,19 +301,24 @@ def parse_date_range(raw_date: str, today: datetime | None = None) -> tuple[str,
         if md:
             sy, sm, _sd = (int(x) for x in start_date.split("."))
             em, ed = md
-            try:
-                cand = date(sy, em, ed)
-                start_obj = date.fromisoformat(start_date.replace(".", "-"))
-                if cand < start_obj and sm >= 11 and em <= 2:
+            start_obj = date.fromisoformat(start_date.replace(".", "-"))
+            cand = None
+            if sm >= 11 and em <= 2:
+                try:
                     cand = date(sy + 1, em, ed)
-                elif cand < start_obj:
+                except ValueError:
                     return start_date, ""
-                end_date = f"{cand.year:04d}.{cand.month:02d}.{cand.day:02d}"
-            except ValueError:
-                return start_date, ""
+            else:
+                try:
+                    cand = date(sy, em, ed)
+                except ValueError:
+                    return start_date, ""
+                if cand < start_obj:
+                    return start_date, ""
+            end_date = f"{cand.year:04d}.{cand.month:02d}.{cand.day:02d}"
         else:
             # Handle day-only end token e.g. "2026.12.28 ~ 30"
-            day_m = re.match(r"^(\d{1,2})$", re.sub(r"\([^)]*\)", "", end_token.strip()).rstrip("."))
+            day_m = re.match(r"^(\d{1,2})$", end_token.strip().rstrip(".").strip())
             if day_m:
                 sy, sm, _sd = (int(x) for x in start_date.split("."))
                 try:
@@ -407,20 +441,22 @@ def is_same_performance(perf_a: dict, perf_b: dict) -> bool:
     if title_a == title_b:
         return True
 
-    # 2. Boundary-delimited containment (e.g. "긴긴밤 [울산]" vs "입과손스튜디오 <긴긴밤>",
-    #    or "울산시립합창단 정기연주회" vs "제45회 울산시립합창단 정기연주회")
-    shorter_raw, longer_raw = (
-        (re.sub(r"\[.*?\]|\(.*?\)", "", raw_title_a).strip(), raw_title_b)
-        if len(title_a) <= len(title_b)
-        else (re.sub(r"\[.*?\]|\(.*?\)", "", raw_title_b).strip(), raw_title_a)
-    )
-    shorter_clean = re.sub(r"\s+", " ", shorter_raw).strip().lower()
-    longer_clean = re.sub(r"\s+", " ", longer_raw).strip().lower()
+    # 2. Boundary-delimited containment (strip [...] / (...) tags on BOTH sides so performer tags don't false-match)
+    if len(title_a) <= len(title_b):
+        shorter_src, longer_src = raw_title_a, raw_title_b
+    else:
+        shorter_src, longer_src = raw_title_b, raw_title_a
+    shorter_clean = re.sub(
+        r"\s+", " ", re.sub(r"\[.*?\]|\(.*?\)", "", shorter_src)
+    ).strip().lower()
+    longer_clean = re.sub(
+        r"\s+", " ", re.sub(r"\[.*?\]|\(.*?\)", "", longer_src)
+    ).strip().lower()
     if (
-        len(shorter_clean) >= 2
+        len(shorter_clean) >= 3
         and shorter_clean not in _TITLE_STOPWORDS
         and re.search(
-            rf"(?:^|[\s<《〈\[(:·\-]){re.escape(shorter_clean)}(?:$|[\s>》〉\]):·\-])",
+            rf"(?:^|[\s<《〈:·\-]){re.escape(shorter_clean)}(?:$|[\s>》〉:·\-])",
             longer_clean,
         )
     ):
@@ -506,16 +542,18 @@ def _link_rank(link: dict) -> tuple[int, int, int, int]:
     is_https = 1 if url.lower().startswith("https://") else 0
     if any(bad in name for bad in ("불가", "마감", "종료")):
         label_score = 0
-    elif any(kw in name for kw in ("공식 예매", "직예매", "공식")):
-        label_score = 3
+    elif any(kw in name for kw in ("공식 예매", "직예매")):
+        label_score = 4
     elif "예매" in name and name != "예매처":
+        label_score = 3
+    elif any(kw in name for kw in ("공식", "안내")):
         label_score = 2
     else:
         label_score = 1
     parsed = _safe_parse_http_url(url)
     qs_keys = {k.lower() for k, _ in parse_qsl(parsed.query)} if parsed else set()
-    has_required = 1 if ({"mnu_code", "cmd", "searchcat1"} & qs_keys) else 0
-    return (is_https, label_score, has_required, -len(url))
+    required_count = len({"mnu_code", "cmd", "searchcat1"} & qs_keys)
+    return (is_https, label_score, required_count, -len(url))
 
 
 def _is_better_link(candidate: dict, current: dict) -> bool:
@@ -562,6 +600,7 @@ def merge_booking_links(links_a: list | None, links_b: list | None) -> list:
 
     priority_links = []
     other_links = []
+    closed_links = []
     for key, (clean_link, is_detail) in by_identity.items():
         if not is_detail:
             scope = key.split(":", 1)[0]
@@ -569,6 +608,10 @@ def merge_booking_links(links_a: list | None, links_b: list | None) -> list:
             if scope in detail_scopes or naver_scope in detail_scopes:
                 continue
         name = clean_link["name"]
+        is_closed = any(bad in name for bad in ("불가", "마감", "종료"))
+        if is_closed:
+            closed_links.append(clean_link)
+            continue
         parsed = _safe_parse_http_url(clean_link["url"])
         host = (parsed.hostname or "").lower() if parsed else ""
         is_naver = host == "booking.naver.com" or host.endswith(".booking.naver.com")
@@ -579,7 +622,7 @@ def merge_booking_links(links_a: list | None, links_b: list | None) -> list:
         else:
             other_links.append(clean_link)
 
-    return priority_links + other_links
+    return priority_links + other_links + closed_links
 
 
 class BaseCrawler(abc.ABC):
@@ -656,10 +699,13 @@ class BaseCrawler(abc.ABC):
         extra_docs: list[dict] = []
 
         if matching_docs:
+            new_source = perf.get("source", "CRAWLED")
             exact_matches = [d for d in matching_docs if d.get("id") == perf["id"]]
             kopis_targets = [d for d in matching_docs if d.get("source") == "KOPIS"]
-            # Prefer exact ID match first so replace_one never collides on unique 'id'
-            if exact_matches:
+            # Always keep KOPIS as master when a CRAWLED doc matches it (never delete KOPIS!)
+            if kopis_targets and new_source != "KOPIS":
+                target_doc = kopis_targets[0]
+            elif exact_matches:
                 target_doc = exact_matches[0]
             elif kopis_targets:
                 target_doc = kopis_targets[0]
@@ -670,8 +716,7 @@ class BaseCrawler(abc.ABC):
                 for d in matching_docs
                 if d["_id"] != target_doc["_id"]
                 and not (
-                    target_doc.get("source") == "KOPIS"
-                    and d.get("source") == "KOPIS"
+                    d.get("source") == "KOPIS"
                     and d.get("id") != target_doc.get("id")
                 )
             ]
@@ -708,6 +753,9 @@ class BaseCrawler(abc.ABC):
                         donor_venue = normalize_venue_name(donor.get("venue") or "")
                         if "(" in donor_venue:
                             perf["venue"] = donor_venue
+                            mapped = map_venue_to_district(donor_venue)
+                            if mapped != "전체":
+                                perf["district"] = mapped
                             break
                 perf.pop("isSoldOut", None)
                 if extra_docs:
@@ -727,6 +775,9 @@ class BaseCrawler(abc.ABC):
                     update_fields["detailImages"] = perf.get("detailImages")
                 if "(" in (perf.get("venue") or "") and "(" not in (target_doc.get("venue") or ""):
                     update_fields["venue"] = perf.get("venue")
+                    mapped = map_venue_to_district(perf.get("venue") or "")
+                    if mapped != "전체":
+                        update_fields["district"] = mapped
                 if extra_docs:
                     self.performances.delete_many({"_id": {"$in": [d["_id"] for d in extra_docs]}})
                 self.performances.update_one(
@@ -760,6 +811,9 @@ class BaseCrawler(abc.ABC):
                         donor_venue = normalize_venue_name(donor.get("venue") or "")
                         if "(" in donor_venue:
                             perf["venue"] = donor_venue
+                            mapped = map_venue_to_district(donor_venue)
+                            if mapped != "전체":
+                                perf["district"] = mapped
                             break
                 perf.pop("isSoldOut", None)
                 if extra_docs:

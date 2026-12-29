@@ -29,7 +29,7 @@ def _prune_old_backups(db, keep: int = MAX_BACKUPS_TO_KEEP) -> int:
     backups = sorted(
         name for name in db.list_collection_names() if name.startswith(BACKUP_PREFIX)
     )
-    to_drop = backups[:-keep] if len(backups) > keep else []
+    to_drop = backups if keep <= 0 else (backups[:-keep] if len(backups) > keep else [])
     for name in to_drop:
         db.drop_collection(name)
     return len(to_drop)
@@ -158,7 +158,15 @@ def run_deduplication(dry_run: bool = False, uri: str | None = None):
                         break
 
             if master.get("posterUrl"):
-                update_fields["posterUrl"] = normalize_media_url(master["posterUrl"])
+                norm_poster = normalize_media_url(master["posterUrl"])
+                if norm_poster:
+                    update_fields["posterUrl"] = norm_poster
+                else:
+                    for other in others:
+                        alt = normalize_media_url(other.get("posterUrl") or "")
+                        if alt:
+                            update_fields["posterUrl"] = alt
+                            break
 
             if "(" not in (master.get("venue") or ""):
                 for other in others:
@@ -197,42 +205,30 @@ def run_deduplication(dry_run: bool = False, uri: str | None = None):
                     f"[+] Removed deprecated 'isSoldOut' from {unset_result.modified_count} documents."
                 )
 
-            # Use KST business date for state transitions (avoids 00:00-08:59 KST lag)
-            today_str = today_kst_str()
-            ended_result = performances.update_many(
-                {
-                    "endDate": {"$lt": today_str, "$ne": ""},
-                    "state": {"$ne": "공연완료"},
-                },
-                {"$set": {"state": "공연완료", "updatedAt": now_utc}},
-            )
-            if ended_result.modified_count:
-                print(
-                    f"[+] Marked {ended_result.modified_count} ended performances as '공연완료' (KST {today_str})."
-                )
-
-            started_result = performances.update_many(
-                {
-                    "startDate": {"$lte": today_str, "$ne": ""},
-                    "endDate": {"$gte": today_str},
-                    "state": "공연예정",
-                },
-                {"$set": {"state": "공연중", "updatedAt": now_utc}},
-            )
-            if started_result.modified_count:
-                print(
-                    f"[+] Promoted {started_result.modified_count} started performances to '공연중' (KST {today_str})."
-                )
-
+            # Normalize standalone dates/venues/districts/links BEFORE state transitions
             norm_count = 0
             for doc in performances.find({}):
                 updates: dict = {}
+                old_start = doc.get("startDate") or ""
+                new_start = canonical_date(old_start) if old_start else ""
+                if new_start and new_start != old_start:
+                    updates["startDate"] = new_start
+                old_end = doc.get("endDate") or ""
+                new_end = canonical_date(old_end) if old_end else ""
+                if new_end and new_end != old_end:
+                    updates["endDate"] = new_end
                 old_venue = doc.get("venue") or ""
                 new_venue = normalize_venue_name(old_venue)
                 if new_venue and new_venue != old_venue:
                     updates["venue"] = new_venue
                 target_venue = new_venue or old_venue
-                if not _clean_text(doc.get("district")) or doc.get("district") == "전체":
+                if not _clean_text(doc.get("district")) or doc.get("district") not in (
+                    "중구",
+                    "남구",
+                    "북구",
+                    "동구",
+                    "울주군",
+                ):
                     mapped_district = map_venue_to_district(target_venue)
                     if mapped_district != "전체":
                         updates["district"] = mapped_district
@@ -253,12 +249,43 @@ def run_deduplication(dry_run: bool = False, uri: str | None = None):
                 new_links = merge_booking_links(old_links or [], [])
                 if new_links != (old_links if isinstance(old_links, list) else None):
                     updates["bookingLinks"] = new_links
+                if doc.get("title"):
+                    new_norm_title = canonical_title(doc["title"])
+                    if new_norm_title and new_norm_title != doc.get("normTitle"):
+                        updates["normTitle"] = new_norm_title
                 if updates:
                     updates["updatedAt"] = now_utc
                     performances.update_one({"_id": doc["_id"]}, {"$set": updates})
                     norm_count += 1
             if norm_count:
-                print(f"[+] Normalized venue/district/media/links on {norm_count} documents.")
+                print(f"[+] Normalized dates/venue/district/media/links on {norm_count} documents.")
+
+            # Use KST business date for state transitions (avoids 00:00-08:59 KST lag)
+            today_str = today_kst_str()
+            ended_result = performances.update_many(
+                {
+                    "endDate": {"$lt": today_str, "$ne": ""},
+                    "state": {"$nin": ["공연완료", "공연취소"]},
+                },
+                {"$set": {"state": "공연완료", "updatedAt": now_utc}},
+            )
+            if ended_result.modified_count:
+                print(
+                    f"[+] Marked {ended_result.modified_count} ended performances as '공연완료' (KST {today_str})."
+                )
+
+            started_result = performances.update_many(
+                {
+                    "startDate": {"$lte": today_str, "$ne": ""},
+                    "endDate": {"$gte": today_str},
+                    "state": "공연예정",
+                },
+                {"$set": {"state": "공연중", "updatedAt": now_utc}},
+            )
+            if started_result.modified_count:
+                print(
+                    f"[+] Promoted {started_result.modified_count} started performances to '공연중' (KST {today_str})."
+                )
 
         total_after = total_before - len(removed_ids) if not dry_run else total_before
         print("\n" + "=" * 50)

@@ -17,7 +17,50 @@ const String _jungguOfficialUrl =
     'https://artscenter.junggu.ulsan.kr/01_Menu/01.do';
 const String _ucacOfficialUrl = 'https://ucac.ulsan.go.kr';
 const Duration _requestTimeout = Duration(seconds: 8);
-final RegExp _partMarkerRe = RegExp(r'\((오전|오후|저녁|낮|밤|마티네|\d+부)\)');
+final RegExp _partMarkerRe = RegExp(
+  r'[\[(](오전|오후|저녁|낮|밤|마티네|\d+부|\d+회차?|\d{1,2}:\d{2}|(?:오전|오후)\s*\d+시)[\])]',
+);
+const Set<String> _titleStopwords = {
+  '울산',
+  '공연',
+  '콘서트',
+  '연주회',
+  '정기연주회',
+  '독주회',
+  '음악회',
+  '뮤지컬',
+  '연극',
+  '발레',
+  '오페라',
+  '클래식',
+  '국악',
+  '무용',
+  '가족',
+  '갈라',
+  '겨울',
+  '여름',
+  '가을',
+  '봄',
+  '어린이',
+  '어린이 뮤지컬',
+  '어린이뮤지컬',
+  '가족 뮤지컬',
+};
+const List<String> _subhallTokens = [
+  '대공연장',
+  '소공연장',
+  '야외공연장',
+  '함월홀',
+  '달빛마루',
+  '전시장',
+];
+
+String _extractSubhall(String venue) {
+  for (final token in _subhallTokens) {
+    if (venue.contains(token)) return token;
+  }
+  return '';
+}
 
 @riverpod
 UartApiService uartApiService(Ref ref) {
@@ -56,28 +99,37 @@ class PerformanceRepository {
     bool forceRefresh = false,
   }) async {
     final todayStr = formatDateDot(kstNow());
+    final memDiff = _lastCacheTime == null
+        ? null
+        : DateTime.now().difference(_lastCacheTime!);
     if (!forceRefresh &&
         _memoryCachedUpcoming != null &&
         _memoryCachedUpcoming!.isNotEmpty &&
-        _lastCacheTime != null &&
-        _lastCacheKstDate == todayStr &&
-        DateTime.now().difference(_lastCacheTime!) < _cacheDuration) {
+        memDiff != null &&
+        !memDiff.isNegative &&
+        memDiff < _cacheDuration &&
+        _lastCacheKstDate == todayStr) {
       return List<Performance>.from(_memoryCachedUpcoming!);
     }
 
     if (!forceRefresh && _memoryCachedUpcoming == null) {
       final cached = await _readDiskCache();
       if (cached.items.isNotEmpty) {
+        final diskDiff = cached.savedAt == null
+            ? null
+            : DateTime.now().difference(cached.savedAt!);
         final isFresh =
             cached.cachedDate == todayStr &&
-            cached.savedAt != null &&
-            DateTime.now().difference(cached.savedAt!) < _cacheDuration;
+            diskDiff != null &&
+            !diskDiff.isNegative &&
+            diskDiff < _cacheDuration;
         _memoryCachedUpcoming = cached.items;
         if (isFresh) {
           _lastCacheTime = cached.savedAt;
           _lastCacheKstDate = cached.cachedDate;
+        } else {
+          unawaited(_revalidateInBackground());
         }
-        unawaited(_revalidateInBackground());
         return cached.items;
       }
     }
@@ -169,12 +221,19 @@ class PerformanceRepository {
   }
 
   Future<void> _revalidateInBackground() async {
+    if (_inFlightUpcoming != null) return;
     final epochAtStart = _cacheEpoch;
+    final future = _fetchAndCachePerformances(expectedEpoch: epochAtStart);
+    _inFlightUpcoming = future;
     try {
-      await _fetchAndCachePerformances(expectedEpoch: epochAtStart);
+      await future;
     } catch (e) {
       if (kDebugMode) {
         debugPrint('Background performance revalidation failed: $e');
+      }
+    } finally {
+      if (identical(_inFlightUpcoming, future)) {
+        _inFlightUpcoming = null;
       }
     }
   }
@@ -295,6 +354,13 @@ class PerformanceRepository {
           }
           final existingVenue = canonicalVenue(existing.venue);
           if (existingVenue.isEmpty || existingVenue != pVenue) continue;
+          final pHall = _extractSubhall(p.venue);
+          final existingHall = _extractSubhall(existing.venue);
+          if (pHall.isNotEmpty &&
+              existingHall.isNotEmpty &&
+              pHall != existingHall) {
+            continue;
+          }
 
           final existingPart =
               _partMarkerRe.firstMatch(existing.title)?.group(1) ?? '';
@@ -314,7 +380,7 @@ class PerformanceRepository {
             break;
           }
 
-          // Mirror backend boundary-delimited containment (e.g. "긴긴밤 [울산]" vs "입과손스튜디오 <긴긴밤>")
+          // Mirror backend boundary-delimited containment (strip tags on BOTH sides)
           final cleanA = p.title
               .replaceAll(RegExp(r'\[.*?\]|［.*?］|\(.*?\)|（.*?）'), '')
               .replaceAll(RegExp(r'\s+'), ' ')
@@ -329,14 +395,12 @@ class PerformanceRepository {
               ? cleanA
               : cleanB;
           final longer = normTitle.length <= existingNorm.length
-              ? existing.title
-                    .replaceAll(RegExp(r'\s+'), ' ')
-                    .trim()
-                    .toLowerCase()
-              : p.title.replaceAll(RegExp(r'\s+'), ' ').trim().toLowerCase();
-          if (shorter.length >= 2 &&
+              ? cleanB
+              : cleanA;
+          if (shorter.length >= 3 &&
+              !_titleStopwords.contains(shorter) &&
               RegExp(
-                '(?:^|[\\s<《〈\\[(·:\\-])${RegExp.escape(shorter)}(?:\$|[\\s>》〉\\])·:\\-])',
+                '(?:^|[\\s<《〈:·\\-])${RegExp.escape(shorter)}(?:\$|[\\s>》〉:·\\-])',
               ).hasMatch(longer)) {
             matchedKey = entry.key;
             break;

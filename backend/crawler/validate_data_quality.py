@@ -53,6 +53,7 @@ def _validate_url(url: str) -> tuple[bool, str]:
         return False, "empty"
     try:
         parsed = urlparse(cleaned)
+        _ = parsed.port
     except ValueError:
         return False, "malformed"
     scheme = parsed.scheme.lower()
@@ -112,12 +113,27 @@ def evaluate_data_quality(docs: list[dict], today_str: str) -> tuple[list[str], 
 
         state = str(doc.get("state") or "").strip()
         is_active = dates_valid and end_d >= today_str
-        if dates_valid and not is_active and state != "공연완료":
+        if dates_valid and not is_active and state not in ("공연완료", "공연취소"):
             warnings.append(f"Past show stale state on {doc_id}: state={state!r}, endDate={end_d}")
-        if state and state not in VALID_STATES:
+        if not state or state not in VALID_STATES:
             warnings.append(f"Unrecognized state on {doc_id}: {state!r}")
 
+        # Always check URL safety on past docs too since detail API serves them
         if not is_active and dates_valid:
+            past_poster = str(doc.get("posterUrl") or "").strip()
+            if past_poster and past_poster not in SENTINELS:
+                ok, reason = _validate_url(past_poster)
+                if not ok and reason.startswith(("unsafe_scheme:", "malformed")):
+                    hard_errors.append(f"Past show unsafe posterUrl ({reason}): {doc_id} ({past_poster})")
+            past_links = doc.get("bookingLinks")
+            if isinstance(past_links, list):
+                for pl in past_links:
+                    if isinstance(pl, dict):
+                        purl = str(pl.get("url") or "").strip()
+                        if purl:
+                            ok, reason = _validate_url(purl)
+                            if not ok and reason.startswith(("unsafe_scheme:", "malformed")):
+                                hard_errors.append(f"Past show unsafe bookingLink ({reason}): {doc_id} ({purl})")
             continue
         if is_active:
             active_count += 1
@@ -133,12 +149,21 @@ def evaluate_data_quality(docs: list[dict], today_str: str) -> tuple[list[str], 
             if not ok:
                 hard_errors.append(f"Active show invalid HTTP posterUrl ({reason}): {doc_id} ({poster})")
 
-        for img_url in doc.get("detailImages") or []:
-            ok, reason = _validate_url(str(img_url or ""))
-            if not ok:
-                hard_errors.append(f"Active show invalid/HTTP detailImages ({reason}): {doc_id} ({img_url})")
+        raw_detail_images = doc.get("detailImages")
+        if raw_detail_images is not None and not isinstance(raw_detail_images, list):
+            hard_errors.append(f"Active show detailImages is not a list on {doc_id}")
+        else:
+            for img_url in raw_detail_images or []:
+                ok, reason = _validate_url(str(img_url or ""))
+                if not ok:
+                    hard_errors.append(f"Active show invalid/HTTP detailImages ({reason}): {doc_id} ({img_url})")
 
-        links = doc.get("bookingLinks") or []
+        raw_links = doc.get("bookingLinks")
+        if raw_links is not None and not isinstance(raw_links, list):
+            hard_errors.append(f"Active show bookingLinks is not a list on {doc_id}")
+            links = []
+        else:
+            links = raw_links or []
         identities: set[str] = set()
         detail_scopes: set[str] = set()
         list_scopes: set[str] = set()

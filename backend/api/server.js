@@ -314,7 +314,7 @@ app.get('/api/performances', async (req, res) => {
     return res.status(400).json({ error });
   }
   const performances = await Performance.find(filter)
-    .sort({ startDate: 1 })
+    .sort({ startDate: 1, id: 1 })
     .skip(skip)
     .limit(limit)
     .maxTimeMS(QUERY_TIMEOUT_MS)
@@ -362,6 +362,10 @@ app.use((err, _req, res, next) => {
   const isUriError = err instanceof URIError;
   const status = isUriError ? 400 : isClientError ? candidateStatus : 500;
 
+  if (err?.name === 'MongoNotConnectedError' || err?.name === 'MongoServerSelectionError') {
+    console.warn('MongoDB unavailable during request:', sanitizeLog(err?.message || err));
+    return res.status(503).json({ error: 'Database unavailable' });
+  }
   if (status >= 500) {
     console.error('Unhandled API error:', sanitizeLog(err?.message || err));
     return res.status(500).json({ error: 'Internal server error' });
@@ -416,6 +420,7 @@ if (checkIsMainModule()) {
     }
     const forceExit = setTimeout(() => {
       console.error('Forced shutdown after timeout.');
+      server.closeAllConnections?.();
       process.exit(1);
     }, 10000);
     forceExit.unref?.();

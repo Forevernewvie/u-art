@@ -18,6 +18,13 @@ class HomeScreen extends ConsumerStatefulWidget {
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   bool _isAutoPlaying = true;
 
+  Future<void> _handleRefresh() async {
+    final err = await ref.read(homeViewModelProvider.notifier).refresh();
+    if (err != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(homeViewModelProvider);
@@ -44,8 +51,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         data: (performances) {
           if (performances.isEmpty) {
             return RefreshIndicator(
-              onRefresh: () =>
-                  ref.read(homeViewModelProvider.notifier).refresh(),
+              onRefresh: _handleRefresh,
               child: CustomScrollView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 slivers: [
@@ -88,181 +94,133 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           final listItems = performances;
 
           return RefreshIndicator(
-            onRefresh: () => ref.read(homeViewModelProvider.notifier).refresh(),
+            onRefresh: _handleRefresh,
             child: CustomScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: [
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 20),
-                    child: Stack(
-                      children: [
-                        CarouselSlider(
-                          options: CarouselOptions(
-                            height: carouselHeight,
-                            enlargeCenterPage: true,
-                            viewportFraction: 0.8,
-                            autoPlay:
-                                _isAutoPlaying &&
-                                !disableAnimations &&
-                                carouselItems.length > 1,
-                            enableInfiniteScroll: false,
-                          ),
-                          items: carouselItems.map((perf) {
-                            return Semantics(
-                              label:
-                                  '${perf.title}, ${perf.genre}, ${perf.startDate} ~ ${perf.endDate}, ${perf.venue}',
-                              hint: '공연 상세 보기',
-                              button: true,
-                              child: Material(
-                                color: Colors.transparent,
-                                child: InkWell(
-                                  borderRadius: BorderRadius.circular(16),
-                                  onTap: () => context.pushNamed(
-                                    'home_detail',
-                                    pathParameters: {'id': perf.id},
-                                  ),
-                                  child: ExcludeSemantics(
-                                    child: Hero(
-                                      tag: 'poster_${perf.id}',
-                                      child: ClipRRect(
-                                        borderRadius: BorderRadius.circular(16),
-                                        child: Stack(
-                                          fit: StackFit.expand,
-                                          children: [
-                                            CachedNetworkImage(
-                                              imageUrl: perf.posterUrl,
-                                              fit: BoxFit.cover,
-                                              placeholder: (context, url) =>
-                                                  const ColoredBox(
-                                                    color: Color(0xFF1E1E1E),
-                                                  ),
-                                              errorWidget:
-                                                  (
-                                                    context,
-                                                    url,
-                                                    error,
-                                                  ) => const ColoredBox(
-                                                    color: Color(0xFF1E1E1E),
-                                                    child: Center(
-                                                      child: Icon(
-                                                        Icons.broken_image,
-                                                        color: Colors.white54,
-                                                      ),
-                                                    ),
-                                                  ),
-                                            ),
-                                            Positioned(
-                                              bottom: 0,
-                                              left: 0,
-                                              right: 0,
-                                              child: ClipRect(
-                                                child: BackdropFilter(
-                                                  filter: ImageFilter.blur(
-                                                    sigmaX: 10,
-                                                    sigmaY: 10,
-                                                  ),
-                                                  child: Container(
-                                                    padding:
-                                                        const EdgeInsets.all(
-                                                          16,
-                                                        ),
-                                                    color: Colors.black
-                                                        .withValues(
-                                                          alpha: 0.75,
-                                                        ),
-                                                    child: Column(
-                                                      crossAxisAlignment:
-                                                          CrossAxisAlignment
-                                                              .start,
-                                                      children: [
-                                                        Text(
-                                                          perf.genre,
-                                                          style:
-                                                              const TextStyle(
-                                                                color: Colors
-                                                                    .white70,
-                                                                fontWeight:
-                                                                    FontWeight
-                                                                        .w600,
-                                                                fontSize: 12,
-                                                              ),
-                                                        ),
-                                                        const SizedBox(
-                                                          height: 4,
-                                                        ),
-                                                        Text(
-                                                          perf.title,
-                                                          style:
-                                                              const TextStyle(
-                                                                color: Colors
-                                                                    .white,
-                                                                fontWeight:
-                                                                    FontWeight
-                                                                        .bold,
-                                                                fontSize: 18,
-                                                              ),
-                                                          maxLines: 2,
-                                                          overflow: TextOverflow
-                                                              .ellipsis,
-                                                        ),
-                                                        const SizedBox(
-                                                          height: 2,
-                                                        ),
-                                                        Text(
-                                                          '${perf.startDate} ~ ${perf.endDate} | ${perf.venue}',
-                                                          style:
-                                                              const TextStyle(
-                                                                color: Colors
-                                                                    .white70,
-                                                                fontSize: 12,
-                                                              ),
-                                                          maxLines: 2,
-                                                          overflow: TextOverflow
-                                                              .ellipsis,
-                                                        ),
-                                                      ],
-                                                    ),
+                    child: CarouselSlider(
+                      options: CarouselOptions(
+                        height: carouselHeight,
+                        enlargeCenterPage: true,
+                        viewportFraction: 0.8,
+                        autoPlay:
+                            _isAutoPlaying &&
+                            !disableAnimations &&
+                            carouselItems.length > 1,
+                        enableInfiniteScroll: false,
+                      ),
+                      items: carouselItems.map((perf) {
+                        return Semantics(
+                          label:
+                              '${perf.title}, ${perf.genre}, ${perf.startDate} ~ ${perf.endDate}, ${perf.venue}',
+                          hint: '공연 상세 보기',
+                          button: true,
+                          child: Material(
+                            color: Colors.transparent,
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(16),
+                              onTap: () => context.pushNamed(
+                                'home_detail',
+                                pathParameters: {'id': perf.id},
+                              ),
+                              child: ExcludeSemantics(
+                                child: Hero(
+                                  tag: 'poster_${perf.id}',
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(16),
+                                    child: Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        CachedNetworkImage(
+                                          imageUrl: perf.posterUrl,
+                                          fit: BoxFit.cover,
+                                          placeholder: (context, url) =>
+                                              const ColoredBox(
+                                                color: Color(0xFF1E1E1E),
+                                              ),
+                                          errorWidget: (context, url, error) =>
+                                              const ColoredBox(
+                                                color: Color(0xFF1E1E1E),
+                                                child: Center(
+                                                  child: Icon(
+                                                    Icons.broken_image,
+                                                    color: Colors.white54,
                                                   ),
                                                 ),
                                               ),
-                                            ),
-                                          ],
                                         ),
-                                      ),
+                                        Positioned(
+                                          bottom: 0,
+                                          left: 0,
+                                          right: 0,
+                                          child: ClipRect(
+                                            child: BackdropFilter(
+                                              filter: ImageFilter.blur(
+                                                sigmaX: 10,
+                                                sigmaY: 10,
+                                              ),
+                                              child: Container(
+                                                padding: const EdgeInsets.all(
+                                                  16,
+                                                ),
+                                                color: Colors.black.withValues(
+                                                  alpha: 0.75,
+                                                ),
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Text(
+                                                      perf.genre,
+                                                      style: const TextStyle(
+                                                        color: Colors.white70,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                        fontSize: 12,
+                                                      ),
+                                                    ),
+                                                    const SizedBox(height: 4),
+                                                    Text(
+                                                      perf.title,
+                                                      style: const TextStyle(
+                                                        color: Colors.white,
+                                                        fontWeight:
+                                                            FontWeight.bold,
+                                                        fontSize: 18,
+                                                      ),
+                                                      maxLines: 2,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                    ),
+                                                    const SizedBox(height: 2),
+                                                    Text(
+                                                      '${perf.startDate} ~ ${perf.endDate} | ${perf.venue}',
+                                                      style: const TextStyle(
+                                                        color: Colors.white70,
+                                                        fontSize: 12,
+                                                      ),
+                                                      maxLines: 2,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ),
                               ),
-                            );
-                          }).toList(),
-                        ),
-                        if (carouselItems.length > 1 && !disableAnimations)
-                          Positioned(
-                            top: 8,
-                            right: 16,
-                            child: IconButton(
-                              style: IconButton.styleFrom(
-                                backgroundColor: Colors.black.withValues(
-                                  alpha: 0.65,
-                                ),
-                                foregroundColor: Colors.white,
-                              ),
-                              tooltip: _isAutoPlaying
-                                  ? '자동 슬라이드 일시정지'
-                                  : '자동 슬라이드 재생',
-                              icon: Icon(
-                                _isAutoPlaying ? Icons.pause : Icons.play_arrow,
-                                size: 20,
-                              ),
-                              onPressed: () {
-                                setState(
-                                  () => _isAutoPlaying = !_isAutoPlaying,
-                                );
-                              },
                             ),
                           ),
-                      ],
+                        );
+                      }).toList(),
                     ),
                   ),
                 ),
@@ -272,14 +230,31 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       horizontal: 16.0,
                       vertical: 8.0,
                     ),
-                    child: Semantics(
-                      header: true,
-                      child: Text(
-                        '최근 14일간 공연',
-                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                          fontWeight: FontWeight.bold,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Semantics(
+                            header: true,
+                            child: Text(
+                              '최근 14일간 공연',
+                              style: Theme.of(context).textTheme.titleLarge
+                                  ?.copyWith(fontWeight: FontWeight.bold),
+                            ),
+                          ),
                         ),
-                      ),
+                        if (carouselItems.length > 1 && !disableAnimations)
+                          IconButton(
+                            tooltip: _isAutoPlaying
+                                ? '자동 슬라이드 일시정지'
+                                : '자동 슬라이드 재생',
+                            icon: Icon(
+                              _isAutoPlaying ? Icons.pause : Icons.play_arrow,
+                            ),
+                            onPressed: () {
+                              setState(() => _isAutoPlaying = !_isAutoPlaying);
+                            },
+                          ),
+                      ],
                     ),
                   ),
                 ),
@@ -345,7 +320,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         },
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, stack) => RefreshIndicator(
-          onRefresh: () => ref.read(homeViewModelProvider.notifier).refresh(),
+          onRefresh: _handleRefresh,
           child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [

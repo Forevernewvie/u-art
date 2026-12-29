@@ -1162,3 +1162,187 @@ def test_cycle_a_deduplicate_backup_pruning_and_validate_blind_spots():
     assert any("STALE_PAST" in w for w in bad_warns)
     assert any("서울" in w or "district" in w.lower() for w in bad_warns)
     assert not any("복합" in w for w in bad_warns)
+
+
+def test_cycle_e_round2_regressions():
+    from unittest.mock import patch
+    from crawlers.base_crawler import (
+        is_same_performance,
+        merge_booking_links,
+        normalize_booking_url,
+        normalize_media_url,
+        parse_date_range,
+    )
+    from deduplicate import _prune_old_backups, run_deduplication
+    from validate_data_quality import evaluate_data_quality
+
+    # 1. CRAWLED exact-ID must never delete an existing KOPIS master record
+    mock_db = mongomock.MongoClient().uart
+    mock_db.performances.create_index("id", unique=True)
+    mock_db.performances.insert_many(
+        [
+            {
+                "id": "crawled_1",
+                "source": "CRAWLED",
+                "title": "긴긴밤",
+                "startDate": "2027.01.10",
+                "endDate": "2027.01.10",
+                "venue": "중구문화의전당 (함월홀)",
+                "bookingLinks": [],
+            },
+            {
+                "id": "PF999",
+                "kopisId": "PF999",
+                "source": "KOPIS",
+                "title": "긴긴밤 [울산]",
+                "startDate": "2027.01.10",
+                "endDate": "2027.01.10",
+                "venue": "중구문화의전당",
+                "bookingLinks": [],
+            },
+        ]
+    )
+    crawler = MockBaseCrawler(mock_db)
+    crawler.save_performance(
+        {
+            "id": "crawled_1",
+            "source": "CRAWLED",
+            "title": "긴긴밤",
+            "startDate": "2027.01.10",
+            "endDate": "2027.01.10",
+            "venue": "중구문화의전당 (함월홀)",
+            "price": "일반 10,000원",
+            "bookingLinks": [
+                {"name": "중구문화의전당 예매", "url": "https://artscenter.junggu.ulsan.kr/01_Menu/01_view.do?prcValue=P9&searchCat1=PFMANC"}
+            ],
+        }
+    )
+    assert mock_db.performances.count_documents({}) == 1
+    kept = mock_db.performances.find_one({})
+    assert kept["id"] == "PF999"
+    assert kept["source"] == "KOPIS"
+    assert kept["price"] == "일반 10,000원"
+
+    # 2. Malformed port & :80 upgrade
+    assert normalize_booking_url("http://example.com:abc/foo") == ""
+    assert normalize_media_url("http://example.com:abc/p.jpg") == ""
+    assert (
+        normalize_booking_url("http://www.ticketlink.co.kr:80/product/1")
+        == "https://www.ticketlink.co.kr/product/1"
+    )
+    assert (
+        normalize_media_url("http://www.kopis.or.kr:80/a.jpg")
+        == "https://kopis.or.kr/a.jpg"
+    )
+
+    # 3. False merge tightening
+    assert is_same_performance(
+        {"title": "어린이 뮤지컬", "startDate": "2027.01.02", "venue": "울산문화예술회관"},
+        {"title": "어린이 뮤지컬 백설공주", "startDate": "2027.01.02", "venue": "울산문화예술회관"},
+    ) is False
+    assert is_same_performance(
+        {"title": "발레", "startDate": "2027.02.23", "venue": "중구문화의전당"},
+        {"title": "아트 온 스크린 - 발레 <돈키호테>", "startDate": "2027.02.23", "venue": "중구문화의전당"},
+    ) is False
+    assert is_same_performance(
+        {"title": "최현우", "startDate": "2027.01.02", "venue": "울산문화예술회관"},
+        {"title": "어린이 마술쇼 [최현우]", "startDate": "2027.01.02", "venue": "울산문화예술회관"},
+    ) is False
+    assert is_same_performance(
+        {"title": "호두까기 인형 (1회)", "startDate": "2027.01.02", "venue": "울산문화예술회관"},
+        {"title": "호두까기 인형 (2회)", "startDate": "2027.01.02", "venue": "울산문화예술회관"},
+    ) is False
+
+    # 4. Link ranking: 예매 beats 공식 안내, complete params beat shorter incomplete, closed links deprioritized
+    ranked = merge_booking_links(
+        [
+            {"name": "중구문화의전당 공식 안내", "url": "https://artscenter.junggu.ulsan.kr/01_Menu/01_view.do?prcValue=P1"},
+            {"name": "중구문화의전당 예매", "url": "https://artscenter.junggu.ulsan.kr/01_Menu/01_view.do?prcValue=P1&searchCat1=PFMANC"},
+        ],
+        [],
+    )
+    assert len(ranked) == 1
+    assert ranked[0]["name"] == "중구문화의전당 예매"
+    assert "searchCat1=PFMANC" in ranked[0]["url"]
+
+    closed_vs_active = merge_booking_links(
+        [
+            {"name": "중구문화의전당 예매 마감", "url": "https://artscenter.junggu.ulsan.kr/01_Menu/01_view.do?prcValue=P2"},
+            {"name": "인터파크", "url": "https://tickets.interpark.com/goods/123"},
+        ],
+        [],
+    )
+    assert closed_vs_active[0]["name"] == "인터파크"
+
+    # 5. Date range edge cases (leap year, day-only paren, tilde inside paren, Dec short M.D)
+    assert parse_date_range("2027.12.28 ~ 02.29", datetime(2027, 12, 29)) == ("2027.12.28", "2028.02.29")
+    assert parse_date_range("2026.12.28 ~ 30 (수)", datetime(2026, 12, 29)) == ("2026.12.28", "2026.12.30")
+    assert parse_date_range("2026.12.28 ~ 2026.12.30 (수~금)", datetime(2026, 12, 29)) == ("2026.12.28", "2026.12.30")
+    assert parse_date_range("01.05 ~ 01.10", datetime(2026, 12, 29)) == ("2027.01.05", "2027.01.10")
+
+    # 6. deduplicate normalizes standalone hyphen/slash dates before state transitions & preserves 공연취소
+    mc = mongomock.MongoClient()
+    mc.uart.performances.insert_many(
+        [
+            {
+                "id": "HYPHEN_FUTURE",
+                "title": "미래 공연",
+                "startDate": "2026-12-31",
+                "endDate": "2026-12-31",
+                "venue": "울산문화예술회관",
+                "district": "남구",
+                "state": "공연예정",
+                "bookingLinks": [],
+            },
+            {
+                "id": "CANCEL_PAST",
+                "title": "취소 공연",
+                "startDate": "2026/12/01",
+                "endDate": "2026/12/02",
+                "venue": "울산문화예술회관",
+                "district": "남구",
+                "state": "공연취소",
+                "bookingLinks": [],
+            },
+        ]
+    )
+    with patch("deduplicate.MongoClient", return_value=mc):
+        run_deduplication(dry_run=False, uri="mongodb://mock")
+    assert mc.uart.performances.find_one({"id": "HYPHEN_FUTURE"})["startDate"] == "2026.12.31"
+    assert mc.uart.performances.find_one({"id": "HYPHEN_FUTURE"})["state"] == "공연예정"
+    assert mc.uart.performances.find_one({"id": "CANCEL_PAST"})["state"] == "공연취소"
+    assert _prune_old_backups(mc.uart, keep=0) >= 0
+
+    # 7. validate_data_quality catches past unsafe URLs, non-list detailImages, malformed port
+    errs, _ = evaluate_data_quality(
+        [
+            {
+                "id": "PAST_XSS",
+                "title": "지난 위험",
+                "startDate": "2026.11.01",
+                "endDate": "2026.11.02",
+                "venue": "울산문화예술회관",
+                "district": "남구",
+                "state": "공연완료",
+                "posterUrl": "javascript:alert(1)",
+                "bookingLinks": [],
+            },
+            {
+                "id": "BAD_TYPES",
+                "title": "타입 오류",
+                "startDate": "2027.01.10",
+                "endDate": "2027.01.10",
+                "venue": "울산문화예술회관",
+                "district": "남구",
+                "genre": "클래식",
+                "state": "공연예정",
+                "posterUrl": "https://example.com:abc/p.jpg",
+                "detailImages": "https://kopis.or.kr/not-a-list.jpg",
+                "bookingLinks": [],
+            },
+        ],
+        "2026.12.29",
+    )
+    assert any("PAST_XSS" in e and "unsafe_scheme" in e for e in errs)
+    assert any("BAD_TYPES" in e and "malformed" in e for e in errs)
+    assert any("BAD_TYPES" in e and "not a list" in e for e in errs)
