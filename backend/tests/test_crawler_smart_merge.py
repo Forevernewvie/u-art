@@ -1416,6 +1416,17 @@ def test_ensure_indexes_and_aliases_preservation():
     # Idempotent re-run
     assert ensure_indexes(mock_db) == names
 
+    # Existing indexes with default MongoDB names (e.g. id_1) must not raise IndexOptionsConflict
+    legacy_db = mongomock.MongoClient().uart
+    legacy_db.performances.create_index([("id", 1)], unique=True, name="id_1")
+    legacy_db.performances.create_index([("state", 1)], name="state_1")
+    legacy_names = ensure_indexes(legacy_db)
+    assert "id_1" in legacy_names
+    assert "state_1" in legacy_names
+    assert "idx_aliases" in legacy_names
+    assert "idx_start_date_id" in legacy_names
+    assert len(legacy_names) == 8
+
     # KOPIS absorbing CRAWLED preserves CRAWLED id inside aliases
     crawler = MockBaseCrawler(mock_db)
     crawler.save_performance(

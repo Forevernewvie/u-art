@@ -20,12 +20,33 @@ def ensure_indexes(db) -> list[str]:
         ("district", [("district", ASCENDING)], {"name": "idx_district"}),
         ("state", [("state", ASCENDING)], {"name": "idx_state"}),
     ]
+    existing_by_key: dict[tuple[tuple[str, int], ...], tuple[str, dict]] = {}
+    for existing_name, info in col.index_information().items():
+        raw_key = info.get("key") or []
+        norm_key = tuple((str(field), int(direction)) for field, direction in raw_key)
+        existing_by_key[norm_key] = (existing_name, info)
+
+    verified: list[str] = []
     created: list[str] = []
     for _label, keys, opts in specs:
+        norm_key = tuple((str(field), int(direction)) for field, direction in keys)
+        if norm_key in existing_by_key:
+            existing_name, info = existing_by_key[norm_key]
+            if opts.get("unique") and not info.get("unique"):
+                print(
+                    f"[INDEXES] WARNING: '{existing_name}' covers {keys} without unique=True; "
+                    "skipping drop/recreate to avoid live index conflict."
+                )
+            verified.append(existing_name)
+            continue
         name = col.create_index(keys, **opts)
+        verified.append(name)
         created.append(name)
-    print(f"[INDEXES] Verified {len(created)} indexes on 'uart.performances': {', '.join(created)}")
-    return created
+    print(
+        f"[INDEXES] Verified {len(verified)} indexes on 'uart.performances' "
+        f"(created={len(created)}): {', '.join(verified)}"
+    )
+    return verified
 
 
 def main() -> int:

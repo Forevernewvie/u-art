@@ -123,6 +123,14 @@ class _FakeApiService extends UartApiService {
     }
     return detail;
   }
+
+  @override
+  Future<List<PerformanceDetail>> getPerformancesByIds(List<String> ids) async {
+    return ids
+        .map((id) => _details[id])
+        .whereType<PerformanceDetail>()
+        .toList();
+  }
 }
 
 class _NoOpNotificationService extends NotificationService {
@@ -134,6 +142,14 @@ class _NoOpNotificationService extends NotificationService {
     bool requestPermissions = true,
     void Function(String performanceId)? onNotificationTap,
   }) async {}
+
+  @override
+  Future<String?> getInitialNotificationPayload() async => null;
+
+  @override
+  Future<void> syncBookmarkedNotifications(
+    List<PerformanceDetail> details,
+  ) async {}
 
   @override
   Future<void> scheduleD1Notification(
