@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+BASE_URL="${UART_API_BASE_URL:-https://u-art.onrender.com}"
+PYTHON_BIN=""
+for candidate in python3.14 python3.13 python3.12 python3.11 python3; do
+  if command -v "$candidate" >/dev/null 2>&1; then
+    PYTHON_BIN="$candidate"
+    break
+  fi
+done
+
+echo "=== [1/3] Render Health & Security Headers ($BASE_URL) ==="
+HEALTH_HEADERS="$(mktemp)"
+HEALTH_BODY="$(mktemp)"
+trap 'rm -f "$HEALTH_HEADERS" "$HEALTH_BODY"' EXIT
+
+curl -sS -D "$HEALTH_HEADERS" -o "$HEALTH_BODY" --max-time 20 "$BASE_URL/api/health"
+echo "Body: $(cat "$HEALTH_BODY")"
+if grep -qi "^x-powered-by:" "$HEALTH_HEADERS"; then
+  echo "FAIL: x-powered-by header is still exposed (old deploy?)"
+else
+  echo "PASS: x-powered-by header removed"
+fi
+if grep -q "uriPreview" "$HEALTH_BODY"; then
+  echo "FAIL: uriPreview is still exposed (old deploy?)"
+else
+  echo "PASS: uriPreview removed"
+fi
+
+echo ""
+echo "=== [2/3] Regex Injection Escape Check (?q=.*) ==="
+REGEX_COUNT="$(curl -sS --max-time 20 "$BASE_URL/api/performances?q=.*" | "$PYTHON_BIN" -c "import sys,json; d=json.load(sys.stdin); print(len(d) if isinstance(d,list) else 'ERR')")"
+echo "Matches for literal '.*': $REGEX_COUNT (expect 0)"
+
+echo ""
+echo "=== [3/3] Live Performance Metadata Stats ==="
+curl -sS --max-time 20 "$BASE_URL/api/performances" | "$PYTHON_BIN" -c "
+import sys, json
+data = json.load(sys.stdin)
+if not isinstance(data, list):
+    print('API returned non-list:', data)
+    sys.exit(1)
+total = len(data)
+missing_price = sum(1 for d in data if not (d.get('price') or '').strip())
+empty_links = sum(1 for d in data if not d.get('bookingLinks'))
+legacy_soldout = sum(1 for d in data if 'isSoldOut' in d)
+http_posters = sum(1 for d in data if (d.get('posterUrl') or '').startswith('http://'))
+updates = sorted(d.get('updatedAt', '') for d in data if d.get('updatedAt'))
+print(f'total={total} missing_price={missing_price} empty_links={empty_links} legacy_isSoldOut={legacy_soldout} http_posters={http_posters}')
+print(f'latest_updatedAt={updates[-1] if updates else \"none\"}')
+"
+
+if [ "${1:-}" = "--sync" ]; then
+  echo ""
+  echo "=== [Optional] One-Time Local Crawler Sync (no secrets saved) ==="
+  if [ -z "${MONGO_URI:-}" ]; then
+    read -r -s -p "Enter MONGO_URI (hidden): " MONGO_URI
+    echo ""
+    export MONGO_URI
+  fi
+  if [ -z "${KOPIS_API_KEY:-}" ]; then
+    read -r -s -p "Enter KOPIS_API_KEY (hidden): " KOPIS_API_KEY
+    echo ""
+    export KOPIS_API_KEY
+  fi
+  (
+    cd "$(dirname "$0")/../backend/crawler"
+    "$PYTHON_BIN" -c "from main import full_sync_job; full_sync_job()"
+    "$PYTHON_BIN" deduplicate.py
+  )
+fi
