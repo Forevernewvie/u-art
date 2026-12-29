@@ -263,6 +263,15 @@ def _write_summary(hard_errors: list[str], warnings: list[str]):
         f.write("\n".join(lines) + "\n")
 
 
+def _write_github_output(hard_errors: list[str], warnings: list[str]):
+    output_path = os.getenv("GITHUB_OUTPUT", "").strip()
+    if not output_path:
+        return
+    with open(output_path, "a", encoding="utf-8") as f:
+        f.write(f"error_count={len(hard_errors)}\n")
+        f.write(f"warning_count={len(warnings)}\n")
+
+
 def main() -> int:
     mongo_uri = os.getenv("MONGO_URI", "").strip()
     if not mongo_uri:
@@ -284,6 +293,7 @@ def main() -> int:
         print(f"[ERROR] {err}")
 
     _write_summary(hard_errors, warnings)
+    _write_github_output(hard_errors, warnings)
     return 1 if hard_errors else 0
 
 

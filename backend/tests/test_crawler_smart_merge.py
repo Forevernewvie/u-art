@@ -1471,5 +1471,95 @@ def test_ensure_indexes_and_aliases_preservation():
     doc2 = mock_db.performances.find_one({"id": "PF_ALIAS_1"})
     assert set(doc2.get("aliases", [])) == {"crawled_abc123", "crawled_abc999"}
 
-    # send_pipeline_report exits cleanly without SMTP env
-    send_pipeline_report("success", "success", "success", "ok")
+    # send_pipeline_report skips healthy run in alert-only mode and reports real counts on issue
+    assert send_pipeline_report(
+        "success",
+        "success",
+        "success",
+        "ok",
+        indexes_outcome="success",
+        success_count=32,
+        fail_count=0,
+        updated_count=10,
+        warning_count=0,
+        only_on_issue=True,
+    ) is False
+
+
+def test_alert_only_email_and_quality_github_output(monkeypatch, tmp_path):
+    from unittest.mock import MagicMock, patch
+    from main import send_pipeline_report
+    from validate_data_quality import _write_github_output
+
+    gh_out = tmp_path / "github_output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(gh_out))
+    _write_github_output(["err1"], ["warn1", "warn2"])
+    content = gh_out.read_text(encoding="utf-8")
+    assert "error_count=1" in content
+    assert "warning_count=2" in content
+
+    monkeypatch.setenv("SMTP_USER", "bot@example.com")
+    monkeypatch.setenv("SMTP_PASS", "app-password")
+    monkeypatch.setenv("REPORT_EMAIL", "admin@example.com")
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
+    monkeypatch.setenv("SMTP_PORT", "2525")
+
+    mock_smtp_cm = MagicMock()
+    mock_server = mock_smtp_cm.__enter__.return_value
+    with patch("main.smtplib.SMTP", return_value=mock_smtp_cm) as smtp_cls:
+        # Healthy run does not open SMTP
+        sent_ok = send_pipeline_report(
+            "success",
+            "success",
+            "success",
+            indexes_outcome="success",
+            success_count=32,
+            updated_count=5,
+            fail_count=0,
+            warning_count=0,
+            only_on_issue=True,
+        )
+        assert sent_ok is False
+        smtp_cls.assert_not_called()
+
+        # Warning triggers alert email with accurate counts and custom SMTP host/port
+        sent_warn = send_pipeline_report(
+            "success",
+            "success",
+            "success",
+            "### Quality warnings",
+            indexes_outcome="success",
+            success_count=32,
+            updated_count=5,
+            fail_count=0,
+            warning_count=2,
+            only_on_issue=True,
+        )
+        assert sent_warn is True
+        smtp_cls.assert_called_once_with("smtp.example.com", 2525, timeout=15)
+        mock_server.starttls.assert_called_once()
+        mock_server.login.assert_called_once_with("bot@example.com", "app-password")
+        sent_msg = mock_server.send_message.call_args.args[0]
+        assert "경고/실패" in sent_msg["Subject"]
+        html_part = sent_msg.get_payload()[0].get_payload(decode=True).decode("utf-8")
+        assert "32건" in html_part
+        assert "5건" in html_part
+        assert "2건" in html_part
+
+        # Index failure also triggers alert email even if counts are zero
+        mock_server.reset_mock()
+        sent_idx = send_pipeline_report(
+            "skipped",
+            "success",
+            "success",
+            indexes_outcome="failure",
+            only_on_issue=True,
+        )
+        assert sent_idx is True
+        idx_html = (
+            mock_server.send_message.call_args.args[0]
+            .get_payload()[0]
+            .get_payload(decode=True)
+            .decode("utf-8")
+        )
+        assert "MongoDB Indexes: failure" in idx_html

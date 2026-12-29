@@ -4,7 +4,7 @@
 ![Dart Version](https://img.shields.io/badge/Dart-3.11-0175C2?logo=dart)
 ![Node API](https://img.shields.io/badge/Express-5.3%20%7C%20Mongoose%209-339933?logo=node.js)
 ![Coverage](https://img.shields.io/badge/Coverage-98.85%25-brightgreen)
-![Tests](https://img.shields.io/badge/Full--Stack%20Tests-139%2F139%20Passed-success)
+![Tests](https://img.shields.io/badge/Full--Stack%20Tests-141%2F141%20Passed-success)
 ![CI/CD](https://github.com/Forevernewvie/u-art/actions/workflows/ci.yml/badge.svg)
 
 U-Art는 울산 시민들을 위한 **맞춤형 문화예술 공연 통합 플랫폼**입니다. KOPIS(공연예술통합전산망) 공공 API(목록 + 상세)와 울산 관내 공연장(중구문화의전당, 울산문화예술회관 등) 데이터를 클라우드 배치 크롤러로 수집·병합하여 제공합니다.
@@ -59,7 +59,8 @@ flowchart TD
 모든 인증 정보는 저장소에서 제거되었으며, `.env.example`을 참고해 환경 변수 / GitHub Secrets / `--dart-define`으로 주입합니다.
 
 - **Render Web Service (`backend/api`)**: `NODE_VERSION=22`, `MONGO_URI`, `PORT`
-- **GitHub Actions Secrets (`crawler.yml`)**: `MONGO_URI`, `KOPIS_API_KEY`, (선택) `SMTP_USER`, `SMTP_PASS`, `REPORT_EMAIL`
+- **GitHub Actions Secrets (`crawler.yml`)**: `MONGO_URI`, `KOPIS_API_KEY`, (선택·실패/경고 시 알림) `SMTP_USER`, `SMTP_PASS`(Gmail 앱 비밀번호), `REPORT_EMAIL`, `SMTP_HOST`(기본 `smtp.gmail.com`), `SMTP_PORT`(기본 `587`)
+- **데이터 신선도 감지**: `GET /api/health`가 `latestUpdatedAt`, `dataAgeHours`, `dataStale`(18시간 초과 시 `true`, HTTP `200` 유지)을 반환하며 `./scripts/verify_and_sync.sh`가 지연/누락 스케줄을 탐지합니다.
 - **Flutter 빌드 타임 (`--dart-define`)**:
   - `UART_API_BASE_URL` (기본값: `https://u-art.onrender.com`, API 키 불필요)
 
@@ -77,7 +78,7 @@ flutter test integration_test/app_e2e_test.dart -d <device-id>
 
 - **포맷팅**: `dart format --output=none --set-exit-if-changed lib test integration_test` 통과
 - **정적 분석**: `flutter analyze` ➔ **0 Warnings, 0 Errors**
-- **테스트 현황**: **139 / 139 전원 통과** (Flutter 100 + Python 27 + Node.js 12) + `integration_test` (iPhone 17 Pro iOS 26.2)
+- **테스트 현황**: **141 / 141 전원 통과** (Flutter 100 + Python 28 + Node.js 13) + `integration_test` (iPhone 17 Pro iOS 26.2)
 - **라인 커버리지**: **98.85%** (`1462 / 1479` 라인, `.g.dart` 제외)
 
 ---

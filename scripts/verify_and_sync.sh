@@ -39,6 +39,18 @@ if grep -q "uriPreview" "$HEALTH_BODY"; then
 else
   echo "PASS: uriPreview removed"
 fi
+STALE_STATUS="$("$PYTHON_BIN" -c "
+import json
+d = json.load(open('$HEALTH_BODY'))
+print(f\"{d.get('dataStale')}|{d.get('dataAgeHours')}|{d.get('latestUpdatedAt')}\")
+")"
+IFS='|' read -r DATA_STALE DATA_AGE_HOURS LATEST_UPDATED <<< "$STALE_STATUS"
+if [ "$DATA_STALE" = "True" ]; then
+  echo "WARN: Live data is stale (${DATA_AGE_HOURS}h > 18h, latest=$LATEST_UPDATED). Check GitHub Actions schedule!"
+  FAILED=1
+else
+  echo "PASS: Data freshness OK (age=${DATA_AGE_HOURS}h, latest=$LATEST_UPDATED)"
+fi
 
 echo ""
 echo "=== [2/3] Regex Injection Escape Check (?q=.*) ==="

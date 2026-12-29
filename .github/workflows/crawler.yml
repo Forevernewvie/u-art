@@ -49,6 +49,7 @@ jobs:
           test -n "$(printf '%s' "$KOPIS_API_KEY" | tr -d '[:space:]')" || (echo "ERROR: KOPIS_API_KEY secret is missing" && exit 1)
 
       - name: Ensure MongoDB Indexes
+        id: indexes
         env:
           MONGO_URI: ${{ secrets.MONGO_URI }}
         run: python ensure_indexes.py
@@ -58,7 +59,20 @@ jobs:
         env:
           MONGO_URI: ${{ secrets.MONGO_URI }}
           KOPIS_API_KEY: ${{ secrets.KOPIS_API_KEY }}
-        run: python -c "import sys; from main import full_sync_job; _, fail, _ = full_sync_job(send_email=False); sys.exit(1 if fail else 0)"
+        run: |
+          python - <<'PY'
+          import os, sys
+          from main import full_sync_job
+
+          success, fail, updated = full_sync_job(send_email=False)
+          output_path = os.getenv("GITHUB_OUTPUT", "").strip()
+          if output_path:
+              with open(output_path, "a", encoding="utf-8") as f:
+                  f.write(f"success_count={success}\n")
+                  f.write(f"fail_count={fail}\n")
+                  f.write(f"updated_count={updated}\n")
+          sys.exit(1 if fail else 0)
+          PY
 
       - name: Run Deduplication & Smart Merge
         id: dedup
@@ -80,8 +94,37 @@ jobs:
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
           REPORT_EMAIL: ${{ secrets.REPORT_EMAIL }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          INDEXES_OUTCOME: ${{ steps.indexes.outcome }}
           CRAWL_OUTCOME: ${{ steps.crawl.outcome }}
           DEDUP_OUTCOME: ${{ steps.dedup.outcome }}
           QUALITY_OUTCOME: ${{ steps.quality.outcome }}
+          SUCCESS_COUNT: ${{ steps.crawl.outputs.success_count || '0' }}
+          FAIL_COUNT: ${{ steps.crawl.outputs.fail_count || '0' }}
+          UPDATED_COUNT: ${{ steps.crawl.outputs.updated_count || '0' }}
+          WARNING_COUNT: ${{ steps.quality.outputs.warning_count || '0' }}
         run: |
-          python -c "import os; from main import send_pipeline_report; summary = open(os.environ['GITHUB_STEP_SUMMARY'], encoding='utf-8').read() if os.path.exists(os.environ.get('GITHUB_STEP_SUMMARY', '')) else ''; send_pipeline_report(os.environ['CRAWL_OUTCOME'], os.environ['DEDUP_OUTCOME'], os.environ['QUALITY_OUTCOME'], summary)"
+          python - <<'PY'
+          import os
+          from main import send_pipeline_report
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "")
+          summary = (
+              open(summary_path, encoding="utf-8").read()
+              if summary_path and os.path.exists(summary_path)
+              else ""
+          )
+          send_pipeline_report(
+              os.environ["CRAWL_OUTCOME"],
+              os.environ["DEDUP_OUTCOME"],
+              os.environ["QUALITY_OUTCOME"],
+              summary,
+              indexes_outcome=os.environ.get("INDEXES_OUTCOME", "unknown"),
+              success_count=int(os.environ.get("SUCCESS_COUNT") or 0),
+              fail_count=int(os.environ.get("FAIL_COUNT") or 0),
+              updated_count=int(os.environ.get("UPDATED_COUNT") or 0),
+              warning_count=int(os.environ.get("WARNING_COUNT") or 0),
+              only_on_issue=True,
+          )
+          PY

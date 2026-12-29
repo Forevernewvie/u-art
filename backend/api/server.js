@@ -37,6 +37,7 @@ const MAX_BATCH_IDS = 100;
 const MAX_LIMIT = 500;
 const DEFAULT_LIMIT = 500;
 const QUERY_TIMEOUT_MS = 5000;
+const STALE_DATA_HOURS = 18;
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f\ufffd]/;
 const DATE_RE = /^\d{4}\.\d{2}\.\d{2}$/;
 const PERF_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
@@ -341,15 +342,45 @@ app.get('/api/live', (_req, res) => {
 });
 
 // Readiness check: returns 503 when DB disconnected or server is shutting down
-app.get('/api/health', (_req, res) => {
+app.get('/api/health', async (_req, res) => {
   const states = ['disconnected', 'connected', 'connecting', 'disconnecting'];
   const isHealthy = !isShuttingDown && mongoose.connection.readyState === 1;
+  let latestUpdatedAt = null;
+  let dataAgeHours = null;
+  let dataStale = null;
+
+  if (isHealthy) {
+    try {
+      const latestDoc = await Performance.findOne({
+        updatedAt: { $exists: true },
+      })
+        .sort({ updatedAt: -1 })
+        .select({ updatedAt: 1, _id: 0 })
+        .maxTimeMS(QUERY_TIMEOUT_MS)
+        .lean();
+      const parsed = latestDoc?.updatedAt ? new Date(latestDoc.updatedAt) : null;
+      if (parsed && !Number.isNaN(parsed.getTime())) {
+        latestUpdatedAt = parsed.toISOString();
+        const ageHours = Math.max(0, (Date.now() - parsed.getTime()) / 3600000);
+        dataAgeHours = Math.round(ageHours * 10) / 10;
+        dataStale = ageHours > STALE_DATA_HOURS;
+      } else {
+        dataStale = true;
+      }
+    } catch (err) {
+      console.warn('Health freshness probe failed:', sanitizeLog(err?.message || err));
+    }
+  }
+
   res.setHeader('Cache-Control', 'no-store');
   res.status(isHealthy ? 200 : 503).json({
     status: isHealthy ? 'OK' : 'DEGRADED',
     timestamp: new Date().toISOString(),
     mongo: states[mongoose.connection.readyState] || 'unknown',
     configured: Boolean(MONGO_URI),
+    latestUpdatedAt,
+    dataAgeHours,
+    dataStale,
   });
 });
 

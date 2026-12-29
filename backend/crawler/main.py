@@ -21,21 +21,42 @@ def get_crawlers():
     ]
 
 
-def send_email_report(success_count: int, fail_count: int, new_count: int, logs: str):
+def _parse_smtp_port(raw_port: str) -> int:
+    cleaned = raw_port.strip()
+    if not cleaned:
+        return 587
+    port = int(cleaned)
+    if not (1 <= port <= 65535):
+        raise ValueError(f"Invalid SMTP_PORT: {port}")
+    return port
+
+
+def send_email_report(
+    success_count: int,
+    fail_count: int,
+    new_count: int,
+    logs: str,
+    *,
+    subject_prefix: str = "[U-Art] 크롤러 정기 보고서",
+    warning_count: int = 0,
+) -> bool:
     smtp_user = os.getenv("SMTP_USER", "").strip()
     smtp_pass = os.getenv("SMTP_PASS", "").strip()
     report_email = os.getenv("REPORT_EMAIL", "").strip()
+    smtp_host = os.getenv("SMTP_HOST", "").strip() or "smtp.gmail.com"
+    smtp_port_raw = os.getenv("SMTP_PORT", "")
 
     if not (smtp_user and smtp_pass and report_email):
         print("SMTP credentials not configured; skipping email report.")
-        return
+        return False
 
     try:
+        smtp_port = _parse_smtp_port(smtp_port_raw)
         msg = MIMEMultipart()
         msg["From"] = smtp_user
         msg["To"] = report_email
         timestamp = now_kst().strftime("%Y-%m-%d %H:%M KST")
-        msg["Subject"] = f"[U-Art] 크롤러 정기 보고서 ({timestamp})"
+        msg["Subject"] = f"{subject_prefix} ({timestamp})"
 
         escaped_logs = html.escape(redact_secrets(logs))
         body = f"""
@@ -43,7 +64,8 @@ def send_email_report(success_count: int, fail_count: int, new_count: int, logs:
         <ul>
             <li><b>저장 성공:</b> {success_count}건</li>
             <li><b>신규/변경 업데이트:</b> {new_count}건</li>
-            <li><b>크롤러 실패:</b> {fail_count}건</li>
+            <li><b>실패:</b> {fail_count}건</li>
+            <li><b>품질 경고:</b> {warning_count}건</li>
         </ul>
         <hr>
         <h3>상세 로그</h3>
@@ -51,13 +73,15 @@ def send_email_report(success_count: int, fail_count: int, new_count: int, logs:
         """
         msg.attach(MIMEText(body, "html"))
 
-        with smtplib.SMTP("smtp.gmail.com", 587, timeout=15) as server:
+        with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as server:
             server.starttls()
             server.login(smtp_user, smtp_pass)
             server.send_message(msg)
         print("Email report sent successfully.")
+        return True
     except Exception as e:
         print(f"Failed to send email report: {redact_secrets(str(e))}")
+        return False
 
 
 def full_sync_job(send_email: bool = True):
@@ -86,19 +110,51 @@ def send_pipeline_report(
     dedup_outcome: str,
     quality_outcome: str,
     summary_text: str = "",
-):
+    *,
+    indexes_outcome: str = "success",
+    success_count: int = 0,
+    fail_count: int = 0,
+    updated_count: int = 0,
+    warning_count: int = 0,
+    only_on_issue: bool = True,
+) -> bool:
+    step_failures = sum(
+        1
+        for st in (indexes_outcome, crawl_outcome, dedup_outcome, quality_outcome)
+        if st != "success"
+    )
+    total_fail = fail_count + step_failures
+    has_issue = total_fail > 0 or warning_count > 0
+
+    if only_on_issue and not has_issue:
+        print(
+            "Pipeline healthy (0 failures, 0 warnings); skipping alert email."
+        )
+        return False
+
     logs = (
         f"[Pipeline Status]\n"
-        f"- Crawler Sync: {crawl_outcome}\n"
+        f"- MongoDB Indexes: {indexes_outcome}\n"
+        f"- Crawler Sync: {crawl_outcome} (success={success_count}, updated={updated_count}, fail={fail_count})\n"
         f"- Deduplication: {dedup_outcome}\n"
-        f"- Data Quality Gate: {quality_outcome}\n"
+        f"- Data Quality Gate: {quality_outcome} (warnings={warning_count})\n"
     )
     if summary_text.strip():
         logs += f"\n{summary_text.strip()}\n"
-    fail_count = sum(
-        1 for st in (crawl_outcome, dedup_outcome, quality_outcome) if st != "success"
+
+    subject_prefix = (
+        "[U-Art] 크롤러 경고/실패 보고서"
+        if has_issue
+        else "[U-Art] 크롤러 정기 보고서"
     )
-    send_email_report(0, fail_count, 0, logs)
+    return send_email_report(
+        success_count,
+        total_fail,
+        updated_count,
+        logs,
+        subject_prefix=subject_prefix,
+        warning_count=warning_count,
+    )
 
 
 def _daemon_cycle():

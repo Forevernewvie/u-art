@@ -69,11 +69,84 @@ describe('U-Art Node.js API (ESM / Express 5 / Mongoose 9)', () => {
     assert.equal(down.headers['cache-control'], 'no-store');
     assert.equal(down.body.uriPreview, undefined);
 
-    withMockedConnectedDb(t, {});
+    withMockedConnectedDb(t, {
+      findOneImpl: () => ({
+        sort() {
+          return this;
+        },
+        select() {
+          return this;
+        },
+        maxTimeMS() {
+          return this;
+        },
+        lean: async () => ({ updatedAt: new Date(Date.now() - 2 * 3600000) }),
+      }),
+    });
     const up = await request(app).get('/api/health');
     assert.equal(up.status, 200);
     assert.equal(up.body.status, 'OK');
     assert.equal(up.body.mongo, 'connected');
+    assert.equal(up.body.dataStale, false);
+    assert.ok(up.body.dataAgeHours <= 2.2);
+    assert.ok(up.body.latestUpdatedAt);
+  });
+
+  test('GET /api/health flags stale (>18h), missing updatedAt, and tolerates probe failure', async (t) => {
+    t.mock.method(console, 'warn', () => {});
+    const originalReadyState = Object.getOwnPropertyDescriptor(
+      mongoose.connection,
+      'readyState',
+    );
+    Object.defineProperty(mongoose.connection, 'readyState', {
+      configurable: true,
+      get: () => 1,
+    });
+    t.after(() => {
+      if (originalReadyState) {
+        Object.defineProperty(mongoose.connection, 'readyState', originalReadyState);
+      } else {
+        delete mongoose.connection.readyState;
+      }
+    });
+
+    let mode = 'stale';
+    t.mock.method(Performance, 'findOne', () => ({
+      sort() {
+        return this;
+      },
+      select() {
+        return this;
+      },
+      maxTimeMS() {
+        return this;
+      },
+      lean: async () => {
+        if (mode === 'stale') {
+          return { updatedAt: new Date(Date.now() - 24 * 3600000) };
+        }
+        if (mode === 'missing') {
+          return null;
+        }
+        throw new Error('freshness probe timeout');
+      },
+    }));
+
+    const stale = await request(app).get('/api/health');
+    assert.equal(stale.status, 200);
+    assert.equal(stale.body.dataStale, true);
+    assert.ok(stale.body.dataAgeHours >= 23.9);
+
+    mode = 'missing';
+    const missing = await request(app).get('/api/health');
+    assert.equal(missing.status, 200);
+    assert.equal(missing.body.dataStale, true);
+    assert.equal(missing.body.latestUpdatedAt, null);
+
+    mode = 'error';
+    const errRes = await request(app).get('/api/health');
+    assert.equal(errRes.status, 200);
+    assert.equal(errRes.body.dataStale, null);
   });
 
   test('GET /api/performances/:id returns 503 when DB is disconnected', async () => {
