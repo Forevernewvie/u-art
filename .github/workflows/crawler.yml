@@ -45,7 +45,7 @@ jobs:
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
           REPORT_EMAIL: ${{ secrets.REPORT_EMAIL }}
-        run: python -c "from main import full_sync_job; full_sync_job()"
+        run: python -c "import sys; from main import full_sync_job; _, fail, _ = full_sync_job(); sys.exit(1 if fail else 0)"
 
       - name: Run Deduplication & Smart Merge
         env:

@@ -450,6 +450,10 @@ def test_kopis_crawler_paginates_and_enriches_details_over_https():
             status=200,
         )
         crawler.fetch_data()
+        assert "python-requests" not in rsps.calls[0].request.headers.get(
+            "User-Agent", ""
+        )
+        assert "U-Art" in rsps.calls[0].request.headers.get("User-Agent", "")
 
     assert crawler.success_count == 101
     pf100 = mock_db.performances.find_one({"id": "PF100"})

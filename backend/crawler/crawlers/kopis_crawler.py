@@ -111,6 +111,7 @@ class KopisCrawler(BaseCrawler):
         eddate = (datetime.now() + timedelta(days=90)).strftime("%Y%m%d")
 
         with requests.Session() as session:
+            session.headers.update({"User-Agent": "Mozilla/5.0 (compatible; U-Art/2.0)"})
             for cpage in range(1, MAX_PAGES + 1):
                 params = {
                     "service": self.api_key,

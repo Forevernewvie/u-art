@@ -66,13 +66,17 @@ def full_sync_job():
 
     for crawler in get_crawlers():
         s, f, n, log = crawler.run()
+        print(log, end="")
         total_success += s
         total_fail += f
         total_new += n
         logs += log
 
     send_email_report(total_success, total_fail, total_new, logs)
-    print("Full sync job completed.")
+    print(
+        f"Full sync job completed (success={total_success}, fail={total_fail}, updated={total_new})."
+    )
+    return total_success, total_fail, total_new
 
 
 if __name__ == "__main__":
