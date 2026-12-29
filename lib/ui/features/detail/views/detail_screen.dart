@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:add_2_calendar/add_2_calendar.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:u_art/data/models/performance.dart';
 import '../view_models/detail_view_model.dart';
 import '../../bookmark/view_models/bookmark_view_model.dart';
@@ -24,6 +25,12 @@ class DetailScreen extends ConsumerWidget {
         elevation: 0,
         leading: const BackButton(color: Colors.white),
         actions: [
+          if (state.value case final PerformanceDetail detail)
+            IconButton(
+              icon: const Icon(Icons.share, color: Colors.white),
+              tooltip: '공유하기',
+              onPressed: () => _sharePerformance(context, detail),
+            ),
           IconButton(
             icon: Icon(
               isBookmarked ? Icons.favorite : Icons.favorite_border,
@@ -452,6 +459,31 @@ class DetailScreen extends ConsumerWidget {
             child: const Text('확인', style: TextStyle(color: Color(0xFF64FFDA))),
           ),
         ],
+      ),
+    );
+  }
+
+  Future<void> _sharePerformance(
+    BuildContext context,
+    PerformanceDetail detail,
+  ) async {
+    final buffer = StringBuffer()
+      ..writeln('[U-Art] ${detail.title}')
+      ..writeln('기간: ${detail.startDate} ~ ${detail.endDate}')
+      ..writeln('장소: ${detail.venue}')
+      ..writeln('가격: ${detail.price}');
+    if (detail.bookingLinks.isNotEmpty) {
+      buffer.writeln('예매: ${detail.bookingLinks.first.url}');
+    }
+    final box = context.findRenderObject() as RenderBox?;
+    final origin = box != null
+        ? (box.localToGlobal(Offset.zero) & box.size)
+        : null;
+    await SharePlus.instance.share(
+      ShareParams(
+        text: buffer.toString().trim(),
+        subject: detail.title,
+        sharePositionOrigin: origin,
       ),
     );
   }

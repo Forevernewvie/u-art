@@ -23,6 +23,62 @@ String normalizeMediaUrl(String raw) {
   return cleaned;
 }
 
+/// Upgrades known HTTPS-capable ticketing URLs from HTTP to HTTPS.
+String normalizeBookingUrl(String raw) {
+  final cleaned = raw.trim();
+  for (final domain in const [
+    'www.ticketlink.co.kr/',
+    'ticket.interpark.com/',
+  ]) {
+    final httpPrefix = 'http://$domain';
+    if (cleaned.startsWith(httpPrefix)) {
+      return 'https://$domain${cleaned.substring(httpPrefix.length)}';
+    }
+  }
+  return cleaned;
+}
+
+/// Cleans duplicate KOPIS '(venue)' suffixes and stray whitespace inside parentheses.
+String normalizeVenueName(String raw) {
+  final cleaned = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+  final dupMatch = RegExp(r'^(.+?)\s*\(\s*\1\s*\)$').firstMatch(cleaned);
+  final deduped = dupMatch != null ? dupMatch.group(1)!.trim() : cleaned;
+  return deduped
+      .replaceAll(RegExp(r'\(\s+'), '(')
+      .replaceAll(RegExp(r'\s+\)'), ')');
+}
+
+/// Maps verified Ulsan venues to their administrative district.
+String mapVenueToDistrict(String venue) {
+  if (venue.isEmpty) return '전체';
+  if (venue.contains('중구') ||
+      venue.contains('함월홀') ||
+      venue.contains('달빛마루') ||
+      venue.contains('아트홀 마당') ||
+      venue.contains('토마토소극장') ||
+      venue.contains('J아트홀')) {
+    return '중구';
+  }
+  if (venue.contains('남구') ||
+      venue.contains('울산문화예술회관') ||
+      venue.contains('울산문예회관')) {
+    return '남구';
+  }
+  if (venue.contains('북구') || venue.contains('레미어린이극장')) {
+    return '북구';
+  }
+  if (venue.contains('동구') ||
+      venue.contains('현대예술관') ||
+      venue.contains('HD아트센터') ||
+      venue.contains('꽃바위')) {
+    return '동구';
+  }
+  if (venue.contains('울주') || venue.contains('서울주')) {
+    return '울주군';
+  }
+  return '전체';
+}
+
 class Performance {
   final String id;
   final String title;
@@ -33,6 +89,7 @@ class Performance {
   final String genre;
   final String state;
   final String district;
+  final String? updatedAt;
 
   const Performance({
     required this.id,
@@ -44,19 +101,27 @@ class Performance {
     required this.genre,
     required this.state,
     required this.district,
+    this.updatedAt,
   });
 
   factory Performance.fromJson(Map<String, dynamic> json) {
+    final venue = normalizeVenueName(json['venue']?.toString() ?? '');
+    final rawDistrict = json['district']?.toString() ?? '';
+    final district = (rawDistrict.isEmpty || rawDistrict == '전체')
+        ? mapVenueToDistrict(venue)
+        : rawDistrict;
+
     return Performance(
       id: (json['id'] ?? json['kopisId'])?.toString() ?? '',
       title: json['title']?.toString() ?? '',
       startDate: json['startDate']?.toString() ?? '',
       endDate: json['endDate']?.toString() ?? '',
-      venue: json['venue']?.toString() ?? '',
+      venue: venue,
       posterUrl: normalizeMediaUrl(json['posterUrl']?.toString() ?? ''),
       genre: json['genre']?.toString() ?? '',
       state: json['state']?.toString() ?? '공연예정',
-      district: json['district']?.toString() ?? '전체',
+      district: district,
+      updatedAt: json['updatedAt']?.toString(),
     );
   }
 
@@ -71,6 +136,7 @@ class Performance {
       'genre': genre,
       'state': state,
       'district': district,
+      if (updatedAt != null) 'updatedAt': updatedAt,
     };
   }
 }
@@ -124,16 +190,21 @@ class PerformanceDetail {
     if (json['bookingLinks'] case final List<dynamic> links) {
       for (final link in links) {
         if (link is Map<String, dynamic>) {
-          parsedLinks.add(
-            BookingLink(
-              name: link['name']?.toString() ?? '',
-              url: link['url']?.toString() ?? '',
-            ),
-          );
+          final url = normalizeBookingUrl(link['url']?.toString() ?? '');
+          if (url.isNotEmpty) {
+            parsedLinks.add(
+              BookingLink(name: link['name']?.toString() ?? '', url: url),
+            );
+          }
         }
       }
     }
 
+    final venue = normalizeVenueName(json['venue']?.toString() ?? '');
+    final rawDistrict = json['district']?.toString() ?? '';
+    final district = (rawDistrict.isEmpty || rawDistrict == '전체')
+        ? mapVenueToDistrict(venue)
+        : rawDistrict;
     final stateStr = json['state']?.toString() ?? '';
     final rawCast = json['cast']?.toString().trim() ?? '';
 
@@ -142,7 +213,7 @@ class PerformanceDetail {
       title: json['title']?.toString() ?? '',
       startDate: json['startDate']?.toString() ?? '',
       endDate: json['endDate']?.toString() ?? '',
-      venue: json['venue']?.toString() ?? '',
+      venue: venue,
       cast: rawCast.isNotEmpty ? rawCast : '출연진 정보 없음',
       runtime: json['runtime']?.toString() ?? '',
       timeGuidance: json['timeGuidance']?.toString() ?? '',
@@ -151,7 +222,7 @@ class PerformanceDetail {
       posterUrl: normalizeMediaUrl(json['posterUrl']?.toString() ?? ''),
       genre: json['genre']?.toString() ?? '',
       state: stateStr.isNotEmpty ? stateStr : '공연예정',
-      district: json['district']?.toString() ?? '전체',
+      district: district,
       bookingLinks: parsedLinks,
       detailImages: switch (json['detailImages']) {
         final List<dynamic> images =>

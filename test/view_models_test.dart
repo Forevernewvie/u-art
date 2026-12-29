@@ -263,7 +263,7 @@ void main() {
           posterUrl: '',
           genre: '연극',
           state: 'S',
-          district: '전체',
+          district: '중구',
         );
 
         when(
@@ -291,27 +291,41 @@ void main() {
         expect(state.length, 1);
         expect(state.first.id, '2');
 
+        await notifier.search('', '전체', district: '중구');
+        state = container.read(searchViewModelProvider).value!;
+        expect(state.length, 1);
+        expect(state.first.id, '2');
+
+        // Refresh preserves active district filter
         await notifier.refresh();
+        state = container.read(searchViewModelProvider).value!;
+        expect(state.length, 1);
+        expect(state.first.id, '2');
+
+        await notifier.search('', '전체', district: '전체');
         state = container.read(searchViewModelProvider).value!;
         expect(state.length, 2);
       },
     );
 
-    test('SearchViewModel calculates date correctly', () {
+    test('SearchViewModel calculates 120-day range and genre mapping', () {
       final notifier = container.read(searchViewModelProvider.notifier);
 
       expect(
-        notifier.calculateEndDate(DateTime(2026, 5, 1)),
-        DateTime(2026, 12, 31),
+        notifier.calculateEndDate(DateTime(2026, 12, 29)),
+        DateTime(2026, 12, 29).add(const Duration(days: 120)),
       );
-      expect(
-        notifier.calculateEndDate(DateTime(2025, 11, 15)),
-        DateTime(2026, 2, 28),
-      );
-      expect(
-        notifier.calculateEndDate(DateTime(2027, 11, 15)),
-        DateTime(2028, 2, 29),
-      );
+
+      expect(matchesGenreFilter('서양음악(클래식)', '클래식'), isTrue);
+      expect(matchesGenreFilter('클래식', '클래식'), isTrue);
+      expect(matchesGenreFilter('오페라', '클래식'), isTrue);
+      expect(matchesGenreFilter('한국음악(국악)', '국악'), isTrue);
+      expect(matchesGenreFilter('무용(서양/한국무용)', '무용'), isTrue);
+      expect(matchesGenreFilter('발레', '무용'), isTrue);
+      expect(matchesGenreFilter('대중무용', '무용'), isTrue);
+      expect(matchesGenreFilter('서커스/마술', '서커스/마술'), isTrue);
+      expect(matchesGenreFilter('서커스/마술', '기타'), isFalse);
+      expect(matchesGenreFilter('기타공연', '기타'), isTrue);
     });
 
     test('DetailViewModel fetches single detail', () async {

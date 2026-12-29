@@ -147,6 +147,35 @@ class PerformanceRepository {
     return synthesized;
   }
 
+  static String canonicalVenue(String venue) {
+    if (venue.isEmpty) return '';
+    if (venue.contains('북구') &&
+        (venue.contains('문화예술회관') || venue.contains('문예회관'))) {
+      return '북구문화예술회관';
+    }
+    if (venue.contains('울주') &&
+        (venue.contains('문화예술회관') || venue.contains('문예회관'))) {
+      return '울주문화예술회관';
+    }
+    if (venue.contains('중구문화의전당') ||
+        venue.contains('함월홀') ||
+        venue.contains('달빛마루')) {
+      return '중구문화의전당';
+    }
+    if (venue.contains('문화예술회관') || venue.contains('문예회관')) {
+      return '울산문화예술회관';
+    }
+    if (venue.contains('태화강')) return '태화강';
+    if (venue.contains('꽃바위')) return '꽃바위문화관';
+    if (venue.contains('서울주')) return '서울주문화센터';
+    if (venue.contains('현대예술관') || venue.contains('HD아트센터')) {
+      return '현대예술관';
+    }
+    return normalizeVenueName(
+      venue,
+    ).replaceAll(RegExp(r'[^a-zA-Z0-9가-힣]+'), '');
+  }
+
   static List<Performance> synthesizePerformances(List<Performance> list) {
     final seenIds = <String>{};
     final synthesizedMap = <String, Performance>{};
@@ -159,18 +188,26 @@ class PerformanceRepository {
           .replaceAll(RegExp(r'\(.*?\)'), '')
           .replaceAll(RegExp(r'[^a-zA-Z0-9가-힣]+'), '')
           .toLowerCase();
+      final pVenue = canonicalVenue(p.venue);
 
       String? matchedKey;
       if (normTitle.isNotEmpty) {
-        for (final existingKey in synthesizedMap.keys) {
-          final parts = existingKey.split('__');
+        for (final entry in synthesizedMap.entries) {
+          final parts = entry.key.split('__');
           final existingDate = parts[0];
-          final existingTitle = parts.length > 1 ? parts[1] : '';
+          final existingTitle = parts.length > 2 ? parts[2] : '';
+          final existingVenue = canonicalVenue(entry.value.venue);
+          final sameVenue =
+              pVenue.isEmpty ||
+              existingVenue.isEmpty ||
+              pVenue == existingVenue;
+
           if (existingDate == p.startDate &&
+              sameVenue &&
               existingTitle.isNotEmpty &&
               (normTitle.contains(existingTitle) ||
                   existingTitle.contains(normTitle))) {
-            matchedKey = existingKey;
+            matchedKey = entry.key;
             break;
           }
         }
@@ -204,9 +241,10 @@ class PerformanceRepository {
           district: kopisItem.district != '전체'
               ? kopisItem.district
               : crawledItem.district,
+          updatedAt: kopisItem.updatedAt ?? crawledItem.updatedAt,
         );
       } else {
-        final key = '${p.startDate}__$normTitle';
+        final key = '${p.startDate}__${pVenue}__$normTitle';
         synthesizedMap[key] = p;
       }
     }

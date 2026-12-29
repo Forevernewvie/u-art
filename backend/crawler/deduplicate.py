@@ -12,8 +12,11 @@ from crawlers.base_crawler import (
     canonical_date,
     canonical_title,
     is_same_performance,
+    map_venue_to_district,
     merge_booking_links,
+    normalize_booking_url,
     normalize_media_url,
+    normalize_venue_name,
 )
 
 
@@ -163,6 +166,49 @@ def run_deduplication(dry_run: bool = False, uri: str | None = None):
                 print(
                     f"[+] Removed deprecated 'isSoldOut' from {unset_result.modified_count} documents."
                 )
+
+            # Mark ended performances cleanly as '공연완료' and normalize venue/district/https links
+            today_str = datetime.now(timezone.utc).strftime("%Y.%m.%d")
+            ended_result = performances.update_many(
+                {
+                    "endDate": {"$lt": today_str, "$ne": ""},
+                    "state": {"$in": ["공연중", "공연예정", "매진"]},
+                },
+                {"$set": {"state": "공연완료"}},
+            )
+            if ended_result.modified_count:
+                print(
+                    f"[+] Marked {ended_result.modified_count} ended performances as '공연완료'."
+                )
+
+            norm_count = 0
+            for doc in performances.find({}):
+                updates: dict = {}
+                old_venue = doc.get("venue") or ""
+                new_venue = normalize_venue_name(old_venue)
+                if new_venue and new_venue != old_venue:
+                    updates["venue"] = new_venue
+                target_venue = new_venue or old_venue
+                if not doc.get("district") or doc.get("district") == "전체":
+                    mapped_district = map_venue_to_district(target_venue)
+                    if mapped_district != "전체":
+                        updates["district"] = mapped_district
+                old_links = doc.get("bookingLinks") or []
+                new_links = [
+                    {
+                        **link,
+                        "url": normalize_booking_url(link.get("url") or ""),
+                    }
+                    for link in old_links
+                    if (link.get("url") or "").strip()
+                ]
+                if new_links != old_links:
+                    updates["bookingLinks"] = new_links
+                if updates:
+                    performances.update_one({"_id": doc["_id"]}, {"$set": updates})
+                    norm_count += 1
+            if norm_count:
+                print(f"[+] Normalized venue/district/links on {norm_count} documents.")
 
         total_after = total_before - len(removed_ids) if not dry_run else total_before
         print("\n" + "=" * 50)

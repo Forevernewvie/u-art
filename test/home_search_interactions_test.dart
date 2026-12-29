@@ -262,7 +262,11 @@ class MockSearchViewModel extends SearchViewModel {
   @override
   Future<List<Performance>> build() async => _data;
   @override
-  Future<void> search(String query, String genre) async {
+  Future<void> search(
+    String query,
+    String genre, {
+    String district = '전체',
+  }) async {
     state = AsyncData(_data);
   }
 

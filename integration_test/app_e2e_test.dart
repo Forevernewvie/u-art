@@ -22,9 +22,10 @@ class _FakeApiService extends UartApiService {
       endDate: '2099.01.03',
       venue: '울산문화예술회관 (대공연장)',
       posterUrl: '',
-      genre: '서양음악(클래식)',
+      genre: '클래식',
       state: '공연예정',
       district: '남구',
+      updatedAt: '2026-12-29T13:43:53Z',
     ),
     Performance(
       id: 'PF_E2E_2',
@@ -37,29 +38,31 @@ class _FakeApiService extends UartApiService {
       state: '공연예정',
       district: '중구',
     ),
+    Performance(
+      id: 'PF_E2E_3',
+      title: '가족뮤지컬 백설공주',
+      startDate: '2099.01.10',
+      endDate: '2099.01.31',
+      venue: '레미어린이극장 [울산진장]',
+      posterUrl: '',
+      genre: '뮤지컬',
+      state: '공연예정',
+      district: '북구',
+    ),
+    Performance(
+      id: 'PF_E2E_4',
+      title: '매직 버블 서커스',
+      startDate: '2099.03.10',
+      endDate: '2099.03.10',
+      venue: 'J아트홀',
+      posterUrl: '',
+      genre: '서커스/마술',
+      state: '공연예정',
+      district: '중구',
+    ),
   ];
 
   static final Map<String, PerformanceDetail> _details = {
-    'PF_E2E_1': const PerformanceDetail(
-      id: 'PF_E2E_1',
-      title: '울산 신년 갈라 콘서트 [울산]',
-      startDate: '2099.01.02',
-      endDate: '2099.01.03',
-      venue: '울산문화예술회관 (대공연장)',
-      cast: '울산시립교향악단',
-      runtime: '1시간 40분',
-      timeGuidance: '토요일(19:30)',
-      ageLimit: '초등학생 이상',
-      price: 'R석 30,000원, S석 20,000원',
-      posterUrl: '',
-      genre: '서양음악(클래식)',
-      state: '공연예정',
-      district: '남구',
-      bookingLinks: [
-        BookingLink(name: '울산문화예술회관 공식 예매', url: 'https://ucac.ulsan.go.kr'),
-      ],
-      detailImages: [],
-    ),
     'PF_E2E_2': const PerformanceDetail(
       id: 'PF_E2E_2',
       title: '가족뮤지컬 백설공주',
@@ -76,6 +79,26 @@ class _FakeApiService extends UartApiService {
       state: '공연예정',
       district: '중구',
       bookingLinks: [],
+      detailImages: [],
+    ),
+    'PF_E2E_3': const PerformanceDetail(
+      id: 'PF_E2E_3',
+      title: '가족뮤지컬 백설공주',
+      startDate: '2099.01.10',
+      endDate: '2099.01.31',
+      venue: '레미어린이극장 [울산진장]',
+      cast: '레미극단',
+      runtime: '50분',
+      timeGuidance: '토요일(14:00)',
+      ageLimit: '24개월 이상',
+      price: '전석 20,000원',
+      posterUrl: '',
+      genre: '뮤지컬',
+      state: '공연예정',
+      district: '북구',
+      bookingLinks: [
+        BookingLink(name: '네이버N예약', url: 'https://booking.naver.com/test'),
+      ],
       detailImages: [],
     ),
   };
@@ -124,7 +147,7 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets(
-    'Full E2E flow: Home -> Detail -> Bookmark -> Search -> Unbookmark',
+    'Full E2E flow: Distinct venues, Share, Bookmark, Genre+District Search, Unbookmark',
     (tester) async {
       SharedPreferences.setMockInitialValues({});
       PerformanceRepository.clearCache();
@@ -148,27 +171,28 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 1. Home displays both performances
+      // 1. Both same-title shows at distinct venues remain visible
       expect(find.text('U-Art'), findsOneWidget);
-      expect(find.text('최근 14일간 공연'), findsOneWidget);
-      expect(find.text('울산 신년 갈라 콘서트 [울산]'), findsWidgets);
+      expect(find.textContaining('중구문화의전당 함월홀'), findsWidgets);
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -300));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('레미어린이극장 [울산진장]'), findsWidgets);
 
-      // 2. Navigate to Detail screen from Home list
-      await tester.tap(find.text('가족뮤지컬 백설공주').last);
+      // 2. Navigate to Detail screen, confirm price & Share icon
+      await tester.tap(find.textContaining('중구문화의전당 함월홀').last);
       await tester.pumpAndSettle();
 
       expect(find.text('전석 15,000원'), findsOneWidget);
-      expect(find.text('극단 울산'), findsOneWidget);
-      // Junggu venue gets automatic official booking link fallback
+      expect(find.byIcon(Icons.share), findsOneWidget);
       expect(find.text('지금 예매하기'), findsOneWidget);
 
-      // 3. Toggle bookmark on (schedules D-1 notification, NOT 5s demo alert)
+      // 3. Toggle bookmark on (D-1 only)
       await tester.tap(find.byIcon(Icons.favorite_border));
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.favorite), findsOneWidget);
       expect(noOpNoti.scheduledCount, 1);
 
-      // 4. Go back to Home and switch to Bookmark tab
+      // 4. Back -> Bookmark tab verifies saved performance
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
 
@@ -177,27 +201,34 @@ void main() {
       expect(find.text('찜 목록'), findsOneWidget);
       expect(find.text('가족뮤지컬 백설공주'), findsOneWidget);
 
-      // 5. Switch to Search tab, filter by keyword and genre chip
+      // 5. Search tab: test normalized '클래식', '서커스/마술', and district chip '북구'
       await tester.tap(find.text('검색'));
       await tester.pumpAndSettle();
-      expect(find.text('공연 검색'), findsOneWidget);
 
-      await tester.enterText(find.byType(TextField), '갈라');
-      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('클래식'));
       await tester.pumpAndSettle();
-
       expect(find.text('울산 신년 갈라 콘서트 [울산]'), findsOneWidget);
-      expect(find.text('가족뮤지컬 백설공주'), findsNothing);
+      expect(find.text('매직 버블 서커스'), findsNothing);
 
-      await tester.enterText(find.byType(TextField), '');
-      await tester.tap(find.text('뮤지컬'));
-      await tester.pump(const Duration(milliseconds: 400));
+      final circusChip = find.text('서커스/마술');
+      await tester.ensureVisible(circusChip);
+      await tester.tap(circusChip);
+      await tester.pumpAndSettle();
+      expect(find.text('매직 버블 서커스'), findsOneWidget);
+
+      final allGenreChip = find.text('전체');
+      await tester.ensureVisible(allGenreChip);
+      await tester.tap(allGenreChip);
       await tester.pumpAndSettle();
 
-      expect(find.text('가족뮤지컬 백설공주'), findsOneWidget);
-      expect(find.text('울산 신년 갈라 콘서트 [울산]'), findsNothing);
+      final bukguChip = find.text('북구');
+      await tester.ensureVisible(bukguChip);
+      await tester.tap(bukguChip);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('레미어린이극장 [울산진장]'), findsOneWidget);
+      expect(find.textContaining('중구문화의전당 함월홀'), findsNothing);
 
-      // 6. Open bookmarked item from Bookmark tab and remove bookmark
+      // 6. Bookmark tab -> Detail -> Unbookmark -> empty state
       await tester.tap(find.text('찜'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('가족뮤지컬 백설공주'));

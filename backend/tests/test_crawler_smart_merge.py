@@ -637,6 +637,39 @@ def test_deduplicate_unsets_is_sold_out_and_synthesizes_details():
     assert len(master["bookingLinks"]) == 1
 
 
+def test_normalize_venue_district_and_booking_url():
+    from crawlers.base_crawler import (
+        map_venue_to_district,
+        normalize_booking_url,
+        normalize_venue_name,
+    )
+
+    assert normalize_venue_name("J아트홀 (J아트홀)") == "J아트홀"
+    assert normalize_venue_name("아트홀 마당 (아트홀 마당)") == "아트홀 마당"
+    assert (
+        normalize_venue_name("울산중구문화의전당 (함월홀 (2층) )")
+        == "울산중구문화의전당 (함월홀 (2층))"
+    )
+    assert (
+        normalize_venue_name("울산문화예술회관 (대공연장)")
+        == "울산문화예술회관 (대공연장)"
+    )
+    assert map_venue_to_district("레미어린이극장 [울산진장]") == "북구"
+    assert map_venue_to_district("아트홀 마당") == "중구"
+    assert map_venue_to_district("토마토소극장") == "중구"
+    assert map_venue_to_district("J아트홀") == "중구"
+    assert (
+        normalize_booking_url("http://www.ticketlink.co.kr/product/67098")
+        == "https://www.ticketlink.co.kr/product/67098"
+    )
+    assert (
+        normalize_booking_url(
+            "http://ticket.interpark.com/Ticket/Goods/GoodsInfo.asp?GoodsCode=1"
+        )
+        == "https://ticket.interpark.com/Ticket/Goods/GoodsInfo.asp?GoodsCode=1"
+    )
+
+
 def test_main_email_report_skips_without_smtp_env(monkeypatch, capsys):
     """send_email_report skips gracefully when SMTP env vars are not set."""
     import main as crawler_main

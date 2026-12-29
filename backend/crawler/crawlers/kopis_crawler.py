@@ -2,7 +2,13 @@ import os
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 import requests
-from crawlers.base_crawler import BaseCrawler, normalize_media_url
+from crawlers.base_crawler import (
+    BaseCrawler,
+    map_venue_to_district,
+    normalize_booking_url,
+    normalize_media_url,
+    normalize_venue_name,
+)
 
 KOPIS_BASE_URL = "https://kopis.or.kr/openApi/restful/pblprfr"
 MAX_PAGES = 20
@@ -28,19 +34,7 @@ class KopisCrawler(BaseCrawler):
         return "KOPIS"
 
     def _map_venue_to_district(self, venue: str) -> str:
-        if "중구" in venue:
-            return "중구"
-        if "남구" in venue:
-            return "남구"
-        if "북구" in venue:
-            return "북구"
-        if "동구" in venue:
-            return "동구"
-        if "울주" in venue:
-            return "울주군"
-        if "울산문화예술회관" in venue:
-            return "남구"
-        return "전체"
+        return map_venue_to_district(venue)
 
     def _fallback_booking_links(self, venue: str) -> list[dict]:
         if "울산문화예술회관" in venue:
@@ -67,7 +61,7 @@ class KopisCrawler(BaseCrawler):
         booking_links: list[dict] = []
         for relate in db.findall("./relates/relate"):
             name = _clean_xml_text(relate.findtext("relatenm")) or "예매처"
-            url = _clean_xml_text(relate.findtext("relateurl"))
+            url = normalize_booking_url(_clean_xml_text(relate.findtext("relateurl")))
             if url.startswith(("http://", "https://")):
                 booking_links.append({"name": name, "url": url})
 
@@ -97,9 +91,12 @@ class KopisCrawler(BaseCrawler):
         ):
             val = _clean_xml_text(db.findtext(xml_tag))
             if val:
-                detail[field_name] = (
-                    normalize_media_url(val) if field_name == "posterUrl" else val
-                )
+                if field_name == "posterUrl":
+                    detail[field_name] = normalize_media_url(val)
+                elif field_name == "venue":
+                    detail[field_name] = normalize_venue_name(val)
+                else:
+                    detail[field_name] = val
 
         return detail
 

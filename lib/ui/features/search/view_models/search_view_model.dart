@@ -5,9 +5,59 @@ import 'package:u_art/data/repositories/performance_repository.dart';
 
 part 'search_view_model.g.dart';
 
+const List<String> kSearchGenres = [
+  '전체',
+  '뮤지컬',
+  '연극',
+  '클래식',
+  '국악',
+  '대중음악',
+  '무용',
+  '서커스/마술',
+  '기타',
+];
+
+const List<String> kSearchDistricts = ['전체', '중구', '남구', '북구', '동구', '울주군'];
+
+bool matchesGenreFilter(String rawGenre, String selectedGenre) {
+  if (selectedGenre.isEmpty || selectedGenre == '전체') return true;
+  final g = rawGenre.trim();
+
+  final isMusical = g.contains('뮤지컬');
+  final isPlay = g.contains('연극');
+  final isClassic =
+      g.contains('클래식') || g.contains('서양음악') || g.contains('오페라');
+  final isGugak = g.contains('국악') || g.contains('한국음악');
+  final isPop = g.contains('대중음악');
+  final isDance = g.contains('무용') || g.contains('발레');
+  final isCircusMagic = g.contains('서커스') || g.contains('마술');
+
+  return switch (selectedGenre) {
+    '뮤지컬' => isMusical,
+    '연극' => isPlay,
+    '클래식' => isClassic,
+    '국악' => isGugak,
+    '대중음악' => isPop,
+    '무용' => isDance,
+    '서커스/마술' => isCircusMagic,
+    '기타' =>
+      !(isMusical ||
+          isPlay ||
+          isClassic ||
+          isGugak ||
+          isPop ||
+          isDance ||
+          isCircusMagic),
+    _ => g.contains(selectedGenre),
+  };
+}
+
 @riverpod
 class SearchViewModel extends _$SearchViewModel {
   List<Performance> _cachedAllPerformances = [];
+  String _lastQuery = '';
+  String _lastGenre = '전체';
+  String _lastDistrict = '전체';
 
   @override
   Future<List<Performance>> build() async {
@@ -16,14 +66,7 @@ class SearchViewModel extends _$SearchViewModel {
   }
 
   DateTime calculateEndDate(DateTime now) {
-    if (now.month >= 11) {
-      final nextYear = now.year + 1;
-      final isLeapYear =
-          (nextYear % 4 == 0 && nextYear % 100 != 0) || (nextYear % 400 == 0);
-      return DateTime(nextYear, 2, isLeapYear ? 29 : 28);
-    } else {
-      return DateTime(now.year, 12, 31);
-    }
+    return now.add(const Duration(days: 120));
   }
 
   Future<List<Performance>> _loadAllUlsanPerformances({
@@ -39,13 +82,26 @@ class SearchViewModel extends _$SearchViewModel {
     );
   }
 
-  Future<void> search(String query, String genre) async {
+  Future<void> search(
+    String query,
+    String genre, {
+    String district = '전체',
+  }) async {
     if (!ref.mounted) return;
+    _lastQuery = query;
+    _lastGenre = genre;
+    _lastDistrict = district;
+
     if (_cachedAllPerformances.isEmpty) {
       state = const AsyncValue.loading();
       final res = await AsyncValue.guard(() async {
         _cachedAllPerformances = await _loadAllUlsanPerformances();
-        return _filterPerformances(_cachedAllPerformances, query, genre);
+        return _filterPerformances(
+          _cachedAllPerformances,
+          query,
+          genre,
+          district,
+        );
       });
       if (ref.mounted) {
         state = res;
@@ -55,6 +111,7 @@ class SearchViewModel extends _$SearchViewModel {
         _cachedAllPerformances,
         query,
         genre,
+        district,
       );
       if (ref.mounted) {
         state = AsyncValue.data(filtered);
@@ -69,7 +126,12 @@ class SearchViewModel extends _$SearchViewModel {
       _cachedAllPerformances = await _loadAllUlsanPerformances(
         forceRefresh: true,
       );
-      return _cachedAllPerformances;
+      return _filterPerformances(
+        _cachedAllPerformances,
+        _lastQuery,
+        _lastGenre,
+        _lastDistrict,
+      );
     });
     if (ref.mounted) {
       state = res;
@@ -80,6 +142,7 @@ class SearchViewModel extends _$SearchViewModel {
     List<Performance> list,
     String query,
     String genre,
+    String district,
   ) {
     var result = list;
     final trimmedQuery = query.trim().toLowerCase();
@@ -93,7 +156,11 @@ class SearchViewModel extends _$SearchViewModel {
     }
 
     if (genre.isNotEmpty && genre != '전체') {
-      result = result.where((p) => p.genre.contains(genre)).toList();
+      result = result.where((p) => matchesGenreFilter(p.genre, genre)).toList();
+    }
+
+    if (district.isNotEmpty && district != '전체') {
+      result = result.where((p) => p.district == district).toList();
     }
 
     return result;

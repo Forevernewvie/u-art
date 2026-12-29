@@ -144,6 +144,71 @@ void main() {
       },
     );
 
+    test(
+      'normalizeVenueName, normalizeBookingUrl, and mapVenueToDistrict clean KOPIS anomalies',
+      () {
+        expect(normalizeVenueName('J아트홀 (J아트홀)'), 'J아트홀');
+        expect(normalizeVenueName('아트홀 마당 (아트홀 마당)'), '아트홀 마당');
+        expect(
+          normalizeVenueName('울산중구문화의전당 (함월홀 (2층) )'),
+          '울산중구문화의전당 (함월홀 (2층))',
+        );
+        expect(
+          normalizeBookingUrl('http://www.ticketlink.co.kr/product/67098'),
+          'https://www.ticketlink.co.kr/product/67098',
+        );
+        expect(
+          normalizeBookingUrl(
+            'http://ticket.interpark.com/Ticket/Goods/GoodsInfo.asp?GoodsCode=1',
+          ),
+          'https://ticket.interpark.com/Ticket/Goods/GoodsInfo.asp?GoodsCode=1',
+        );
+        expect(mapVenueToDistrict('레미어린이극장 [울산진장]'), '북구');
+        expect(mapVenueToDistrict('아트홀 마당'), '중구');
+        expect(mapVenueToDistrict('토마토소극장'), '중구');
+        expect(mapVenueToDistrict('J아트홀'), '중구');
+      },
+    );
+
+    test(
+      'synthesizePerformances keeps same-title shows at distinct venues separate',
+      () async {
+        const showA = Performance(
+          id: 'PF305766',
+          title: '백설공주 [울산]',
+          startDate: '2027.01.02',
+          endDate: '2027.01.03',
+          venue: '울산문화예술회관 (소공연장)',
+          posterUrl: 'https://kopis.or.kr/a.jpg',
+          genre: '뮤지컬',
+          state: '공연예정',
+          district: '남구',
+        );
+        const showB = Performance(
+          id: 'PF309367',
+          title: '백설공주 [울산]',
+          startDate: '2027.01.02',
+          endDate: '2027.01.31',
+          venue: '레미어린이극장 [울산진장]',
+          posterUrl: 'https://kopis.or.kr/b.jpg',
+          genre: '뮤지컬',
+          state: '공연예정',
+          district: '북구',
+        );
+
+        when(
+          mockService.getPerformances(
+            stdate: anyNamed('stdate'),
+            eddate: anyNamed('eddate'),
+          ),
+        ).thenAnswer((_) async => [showA, showB]);
+
+        final results = await repo.getUpcomingPerformances(forceRefresh: true);
+        expect(results.length, 2);
+        expect(results.map((e) => e.id).toSet(), {'PF305766', 'PF309367'});
+      },
+    );
+
     test('PerformanceDetail.fromJson prevents false free price fallback', () {
       expect(
         PerformanceDetail.fromJson({
@@ -322,13 +387,13 @@ void main() {
   });
 
   group('Robustness: SearchViewModel Date Calculation', () {
-    test('calculateEndDate returns end of year or next February', () {
+    test('calculateEndDate returns 120 days from reference date', () {
       final vm = SearchViewModel();
-      final endOfSep = vm.calculateEndDate(DateTime(2026, 9, 2));
-      expect(endOfSep, DateTime(2026, 12, 31));
-
-      final endOfNov = vm.calculateEndDate(DateTime(2026, 11, 15));
-      expect(endOfNov, DateTime(2027, 2, 28));
+      final decDate = DateTime(2026, 12, 29);
+      expect(
+        vm.calculateEndDate(decDate),
+        decDate.add(const Duration(days: 120)),
+      );
     });
   });
 }

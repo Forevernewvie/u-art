@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:carousel_slider/carousel_slider.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:u_art/data/models/performance.dart';
 import '../view_models/home_view_model.dart';
 import 'widgets/kopis_disclaimer.dart';
 
@@ -183,7 +184,11 @@ class HomeScreen extends ConsumerWidget {
                     );
                   }, childCount: listItems.length),
                 ),
-                const SliverToBoxAdapter(child: KopisDisclaimer()),
+                SliverToBoxAdapter(
+                  child: KopisDisclaimer(
+                    lastUpdatedDate: _formatLatestUpdate(performances),
+                  ),
+                ),
               ],
             ),
           );
@@ -207,5 +212,19 @@ class HomeScreen extends ConsumerWidget {
         ),
       ),
     );
+  }
+
+  String? _formatLatestUpdate(List<Performance> performances) {
+    String latest = '';
+    for (final perf in performances) {
+      final raw = perf.updatedAt ?? '';
+      if (raw.compareTo(latest) > 0) {
+        latest = raw;
+      }
+    }
+    if (latest.length >= 10) {
+      return latest.substring(0, 10).replaceAll('-', '.');
+    }
+    return null;
   }
 }

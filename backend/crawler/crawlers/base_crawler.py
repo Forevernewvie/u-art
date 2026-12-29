@@ -23,6 +23,48 @@ def normalize_media_url(url: str) -> str:
     return cleaned
 
 
+def normalize_booking_url(url: str) -> str:
+    """Upgrades known HTTPS-capable ticketing domains from HTTP to HTTPS."""
+    if not url:
+        return ""
+    cleaned = url.strip()
+    for domain in ("www.ticketlink.co.kr/", "ticket.interpark.com/"):
+        http_prefix = f"http://{domain}"
+        if cleaned.startswith(http_prefix):
+            return f"https://{domain}" + cleaned[len(http_prefix) :]
+    return cleaned
+
+
+def normalize_venue_name(venue: str) -> str:
+    """Cleans duplicate KOPIS '(venue)' suffixes and stray whitespace inside parentheses."""
+    if not venue:
+        return ""
+    cleaned = " ".join(venue.split())
+    dup_match = re.match(r"^(.+?)\s*\(\s*\1\s*\)$", cleaned)
+    if dup_match:
+        cleaned = dup_match.group(1).strip()
+    cleaned = re.sub(r"\(\s+", "(", cleaned)
+    cleaned = re.sub(r"\s+\)", ")", cleaned)
+    return cleaned
+
+
+def map_venue_to_district(venue: str) -> str:
+    """Maps verified Ulsan venues to their administrative district."""
+    if not venue:
+        return "전체"
+    if any(kw in venue for kw in ("중구", "함월홀", "달빛마루", "아트홀 마당", "토마토소극장", "J아트홀")):
+        return "중구"
+    if any(kw in venue for kw in ("남구", "울산문화예술회관", "울산문예회관")):
+        return "남구"
+    if any(kw in venue for kw in ("북구", "레미어린이극장")):
+        return "북구"
+    if any(kw in venue for kw in ("동구", "현대예술관", "HD아트센터", "꽃바위")):
+        return "동구"
+    if any(kw in venue for kw in ("울주", "서울주")):
+        return "울주군"
+    return "전체"
+
+
 def _clean_text(value: str | None) -> str:
     if not value:
         return ""
@@ -137,7 +179,7 @@ def merge_booking_links(links_a: list, links_b: list) -> list:
     other_links = []
 
     for link in links_a + links_b:
-        url = (link.get("url") or "").strip()
+        url = normalize_booking_url(link.get("url") or "")
         lower_url = url.lower()
         if not url or lower_url in seen_urls:
             continue
@@ -178,6 +220,19 @@ class BaseCrawler(abc.ABC):
         if "detailImages" in perf and isinstance(perf["detailImages"], list):
             perf["detailImages"] = [
                 normalize_media_url(url) for url in perf["detailImages"] if url
+            ]
+        if perf.get("venue"):
+            perf["venue"] = normalize_venue_name(perf["venue"])
+        if not perf.get("district") or perf.get("district") == "전체":
+            perf["district"] = map_venue_to_district(perf.get("venue", ""))
+        if isinstance(perf.get("bookingLinks"), list):
+            perf["bookingLinks"] = [
+                {
+                    "name": link.get("name", ""),
+                    "url": normalize_booking_url(link.get("url") or ""),
+                }
+                for link in perf["bookingLinks"]
+                if (link.get("url") or "").strip()
             ]
 
         perf["normTitle"] = canonical_title(perf.get("title", ""))

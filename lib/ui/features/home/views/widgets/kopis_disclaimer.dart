@@ -1,14 +1,15 @@
 import 'package:flutter/material.dart';
 
 class KopisDisclaimer extends StatelessWidget {
-  const KopisDisclaimer({super.key});
+  final String? lastUpdatedDate;
+
+  const KopisDisclaimer({super.key, this.lastUpdatedDate});
 
   @override
   Widget build(BuildContext context) {
-    // Get today's date in YYYY.MM.DD format
-    final now = DateTime.now();
-    final dateString =
-        "${now.year}.${now.month.toString().padLeft(2, '0')}.${now.day.toString().padLeft(2, '0')}";
+    final updateLine = (lastUpdatedDate != null && lastUpdatedDate!.isNotEmpty)
+        ? '· 최종 동기화 : $lastUpdatedDate\n'
+        : '';
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 40.0),
@@ -25,9 +26,9 @@ class KopisDisclaimer extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            '· 집계기간 : 최종집계 $dateString\n'
-            '· 집계대상 : 모든 공연 데이터 전송기관\n'
-            '· 아래 집계 데이터는 공연예술통합전산망 연계기관의 티켓판매시스템에서 발권된 분량을 기준으로 제공함으로 해당 공연의 전체 관객 수와 차이가 있을 수 있습니다.',
+            '$updateLine'
+            '· 제공기관 : KOPIS 공연예술통합전산망 및 울산 관내 공연장\n'
+            '· 실제 예매 현황·가격·일정은 각 공연장 및 공식 예매처에서 최종 확인해 주세요.',
             style: const TextStyle(
               fontSize: 10,
               color: Colors.white30,

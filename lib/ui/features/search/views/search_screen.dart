@@ -18,17 +18,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   final _searchSubject = PublishSubject<String>();
   StreamSubscription<String>? _searchSubscription;
   String _selectedGenre = '전체';
-
-  final List<String> _genres = [
-    '전체',
-    '뮤지컬',
-    '연극',
-    '서양음악(클래식)',
-    '한국음악(국악)',
-    '대중음악',
-    '무용',
-    '기타',
-  ];
+  String _selectedDistrict = '전체';
 
   @override
   void initState() {
@@ -39,7 +29,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           if (!mounted) return;
           ref
               .read(searchViewModelProvider.notifier)
-              .search(query, _selectedGenre);
+              .search(query, _selectedGenre, district: _selectedDistrict);
         });
   }
 
@@ -51,6 +41,16 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     super.dispose();
   }
 
+  void _triggerSearch() {
+    ref
+        .read(searchViewModelProvider.notifier)
+        .search(
+          _searchController.text,
+          _selectedGenre,
+          district: _selectedDistrict,
+        );
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(searchViewModelProvider);
@@ -60,12 +60,22 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.all(16.0),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
             child: TextField(
               controller: _searchController,
               decoration: InputDecoration(
                 hintText: '공연 제목 또는 공연장 검색 (예: 중구, 문예회관)',
                 prefixIcon: const Icon(Icons.search),
+                suffixIcon: _searchController.text.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.clear),
+                        tooltip: '검색어 지우기',
+                        onPressed: () {
+                          setState(() => _searchController.clear());
+                          _triggerSearch();
+                        },
+                      )
+                    : null,
                 filled: true,
                 fillColor: Colors.white12,
                 border: OutlineInputBorder(
@@ -73,30 +83,27 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   borderSide: BorderSide.none,
                 ),
               ),
-              onChanged: (val) => _searchSubject.add(val),
+              onChanged: (val) {
+                setState(() {});
+                _searchSubject.add(val);
+              },
             ),
           ),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Row(
-              children: _genres.map((genre) {
+              children: kSearchGenres.map((genre) {
                 final isSelected = _selectedGenre == genre;
                 return Padding(
                   padding: const EdgeInsets.only(right: 8.0),
                   child: ChoiceChip(
-                    label: Text(
-                      genre == '서양음악(클래식)'
-                          ? '클래식'
-                          : (genre == '한국음악(국악)' ? '국악' : genre),
-                    ),
+                    label: Text(genre),
                     selected: isSelected,
                     onSelected: (selected) {
                       if (selected) {
                         setState(() => _selectedGenre = genre);
-                        ref
-                            .read(searchViewModelProvider.notifier)
-                            .search(_searchController.text, genre);
+                        _triggerSearch();
                       }
                     },
                     selectedColor: Colors.white,
@@ -108,7 +115,38 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               }).toList(),
             ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 6),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: kSearchDistricts.map((district) {
+                final isSelected = _selectedDistrict == district;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 8.0),
+                  child: ChoiceChip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(
+                      district == '전체' ? '지역 전체' : district,
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    selected: isSelected,
+                    onSelected: (selected) {
+                      if (selected) {
+                        setState(() => _selectedDistrict = district);
+                        _triggerSearch();
+                      }
+                    },
+                    selectedColor: const Color(0xFF64FFDA),
+                    labelStyle: TextStyle(
+                      color: isSelected ? Colors.black : Colors.white70,
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 8),
           Expanded(
             child: state.when(
               data: (performances) {
@@ -124,7 +162,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                           style: TextStyle(color: Colors.white54),
                         ),
                         Text(
-                          '다른 장르나 검색어로 찾아보시겠어요?',
+                          '다른 장르나 지역, 검색어로 찾아보시겠어요?',
                           style: TextStyle(color: Colors.white54),
                         ),
                       ],
@@ -167,6 +205,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                             const SizedBox(height: 4),
                             Text(
                               '${perf.genre} • ${perf.venue}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 color: Colors.amber,
                                 fontSize: 12,
