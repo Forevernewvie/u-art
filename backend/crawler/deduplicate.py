@@ -9,6 +9,8 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 from crawlers.base_crawler import (
     DETAIL_TEXT_FIELDS,
+    MONGO_TIMEOUT_OPTIONS,
+    _clean_text,
     canonical_date,
     canonical_title,
     is_same_performance,
@@ -16,7 +18,21 @@ from crawlers.base_crawler import (
     merge_booking_links,
     normalize_media_url,
     normalize_venue_name,
+    today_kst_str,
 )
+
+MAX_BACKUPS_TO_KEEP = 5
+BACKUP_PREFIX = "performances_backup_"
+
+
+def _prune_old_backups(db, keep: int = MAX_BACKUPS_TO_KEEP) -> int:
+    backups = sorted(
+        name for name in db.list_collection_names() if name.startswith(BACKUP_PREFIX)
+    )
+    to_drop = backups[:-keep] if len(backups) > keep else []
+    for name in to_drop:
+        db.drop_collection(name)
+    return len(to_drop)
 
 
 def run_deduplication(dry_run: bool = False, uri: str | None = None):
@@ -25,12 +41,20 @@ def run_deduplication(dry_run: bool = False, uri: str | None = None):
         raise RuntimeError("MONGO_URI environment variable or --uri is required")
 
     print("Connecting to MongoDB...")
-    client = MongoClient(mongo_uri)
+    client = MongoClient(mongo_uri, **MONGO_TIMEOUT_OPTIONS)
     try:
         db = client.uart
         performances = db.performances
 
         all_docs = list(performances.find({}))
+        # Deterministic ordering so clustering is reproducible
+        all_docs.sort(
+            key=lambda d: (
+                0 if d.get("source") == "KOPIS" else 1,
+                canonical_date(d.get("startDate", "")),
+                str(d.get("id") or ""),
+            )
+        )
         total_before = len(all_docs)
         print(f"[*] Total documents found in 'performances': {total_before}")
 
@@ -38,18 +62,7 @@ def run_deduplication(dry_run: bool = False, uri: str | None = None):
             print("[!] No documents to deduplicate. Exiting.")
             return
 
-        # 1. Create a safe backup collection
-        backup_col_name = (
-            f"performances_backup_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}"
-        )
-        if not dry_run:
-            print(f"[*] Creating backup collection: '{backup_col_name}'...")
-            db[backup_col_name].insert_many(all_docs)
-            print(f"[+] Backup created with {len(all_docs)} documents.")
-        else:
-            print(f"[DRY-RUN] Would create backup collection '{backup_col_name}'.")
-
-        # 2. Cluster duplicates
+        # 1. Cluster duplicates
         clusters = []
         processed_ids = set()
 
@@ -72,13 +85,26 @@ def run_deduplication(dry_run: bool = False, uri: str | None = None):
 
             clusters.append(cluster)
 
-        # 3. Process duplicate clusters
         duplicate_groups = [c for c in clusters if len(c) > 1]
         print(
             f"[*] Found {len(duplicate_groups)} duplicate clusters across {total_before} documents."
         )
 
+        # 2. Backup only before mutating/deleting duplicates, and always prune old backups
+        backup_col_name = None
+        if not dry_run:
+            if duplicate_groups:
+                stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
+                backup_col_name = f"{BACKUP_PREFIX}{stamp}"
+                print(f"[*] Creating backup collection: '{backup_col_name}'...")
+                db[backup_col_name].insert_many(all_docs)
+                print(f"[+] Backup created with {len(all_docs)} documents.")
+            dropped = _prune_old_backups(db, keep=MAX_BACKUPS_TO_KEEP)
+            if dropped:
+                print(f"[+] Pruned {dropped} old backup collections (keeping latest {MAX_BACKUPS_TO_KEEP}).")
+
         removed_ids = []
+        now_utc = datetime.now(timezone.utc)
 
         for group in duplicate_groups:
             kopis_docs = [d for d in group if d.get("source") == "KOPIS"]
@@ -89,41 +115,46 @@ def run_deduplication(dry_run: bool = False, uri: str | None = None):
                 master = group[0]
                 others = group[1:]
 
-            master_links = master.get("bookingLinks", [])
+            master_links = master.get("bookingLinks") or []
             for other in others:
-                master_links = merge_booking_links(
-                    other.get("bookingLinks", []), master_links
-                )
+                master_links = merge_booking_links(other.get("bookingLinks") or [], master_links)
 
             update_fields: dict = {
                 "bookingLinks": master_links,
-                "startDate": canonical_date(master.get("startDate", "")),
+                "startDate": canonical_date(master.get("startDate", "")) or master.get("startDate", ""),
                 "normTitle": canonical_title(master.get("title", "")),
-                "updatedAt": datetime.now(timezone.utc),
+                "updatedAt": now_utc,
             }
             if master.get("endDate"):
-                update_fields["endDate"] = canonical_date(master.get("endDate", ""))
+                update_fields["endDate"] = canonical_date(master.get("endDate", "")) or master.get("endDate", "")
 
             for field in DETAIL_TEXT_FIELDS:
-                if not master.get(field):
+                if not _clean_text(master.get(field)):
                     for other in others:
-                        if other.get(field):
-                            value = other.get(field)
+                        other_val = _clean_text(other.get(field))
+                        if other_val:
                             update_fields[field] = (
-                                normalize_media_url(value)
+                                normalize_media_url(other_val)
                                 if field == "posterUrl"
-                                else value
+                                else other_val
                             )
                             break
 
-            if not master.get("detailImages"):
+            if master.get("detailImages"):
+                update_fields["detailImages"] = [
+                    norm
+                    for u in master.get("detailImages") or []
+                    if (norm := normalize_media_url(u))
+                ]
+            else:
                 for other in others:
-                    if other.get("detailImages"):
-                        update_fields["detailImages"] = [
-                            normalize_media_url(u)
-                            for u in other.get("detailImages", [])
-                            if u
-                        ]
+                    imgs = [
+                        norm
+                        for u in other.get("detailImages") or []
+                        if (norm := normalize_media_url(u))
+                    ]
+                    if imgs:
+                        update_fields["detailImages"] = imgs
                         break
 
             if master.get("posterUrl"):
@@ -132,7 +163,7 @@ def run_deduplication(dry_run: bool = False, uri: str | None = None):
             if "(" not in (master.get("venue") or ""):
                 for other in others:
                     if "(" in (other.get("venue") or ""):
-                        update_fields["venue"] = other.get("venue")
+                        update_fields["venue"] = normalize_venue_name(other["venue"])
                         break
 
             print(
@@ -154,9 +185,9 @@ def run_deduplication(dry_run: bool = False, uri: str | None = None):
             if removed_ids:
                 delete_result = performances.delete_many({"_id": {"$in": removed_ids}})
                 print(
-                    f"[+] Successfully deleted {delete_result.deleted_count} duplicate documents."
+                    f"[+] Successfully deleted {delete_result.deleted_count}/{len(removed_ids)} duplicate documents."
                 )
-            # Clean legacy isSoldOut field across all remaining documents
+
             unset_result = performances.update_many(
                 {"isSoldOut": {"$exists": True}},
                 {"$unset": {"isSoldOut": ""}},
@@ -166,18 +197,31 @@ def run_deduplication(dry_run: bool = False, uri: str | None = None):
                     f"[+] Removed deprecated 'isSoldOut' from {unset_result.modified_count} documents."
                 )
 
-            # Mark ended performances cleanly as '공연완료' and normalize venue/district/https links
-            today_str = datetime.now(timezone.utc).strftime("%Y.%m.%d")
+            # Use KST business date for state transitions (avoids 00:00-08:59 KST lag)
+            today_str = today_kst_str()
             ended_result = performances.update_many(
                 {
                     "endDate": {"$lt": today_str, "$ne": ""},
-                    "state": {"$in": ["공연중", "공연예정", "매진"]},
+                    "state": {"$ne": "공연완료"},
                 },
-                {"$set": {"state": "공연완료"}},
+                {"$set": {"state": "공연완료", "updatedAt": now_utc}},
             )
             if ended_result.modified_count:
                 print(
-                    f"[+] Marked {ended_result.modified_count} ended performances as '공연완료'."
+                    f"[+] Marked {ended_result.modified_count} ended performances as '공연완료' (KST {today_str})."
+                )
+
+            started_result = performances.update_many(
+                {
+                    "startDate": {"$lte": today_str, "$ne": ""},
+                    "endDate": {"$gte": today_str},
+                    "state": "공연예정",
+                },
+                {"$set": {"state": "공연중", "updatedAt": now_utc}},
+            )
+            if started_result.modified_count:
+                print(
+                    f"[+] Promoted {started_result.modified_count} started performances to '공연중' (KST {today_str})."
                 )
 
             norm_count = 0
@@ -188,19 +232,33 @@ def run_deduplication(dry_run: bool = False, uri: str | None = None):
                 if new_venue and new_venue != old_venue:
                     updates["venue"] = new_venue
                 target_venue = new_venue or old_venue
-                if not doc.get("district") or doc.get("district") == "전체":
+                if not _clean_text(doc.get("district")) or doc.get("district") == "전체":
                     mapped_district = map_venue_to_district(target_venue)
                     if mapped_district != "전체":
                         updates["district"] = mapped_district
-                old_links = doc.get("bookingLinks") or []
-                new_links = merge_booking_links(old_links, [])
-                if new_links != old_links:
+                old_poster = doc.get("posterUrl") or ""
+                if old_poster:
+                    new_poster = normalize_media_url(old_poster)
+                    if new_poster != old_poster:
+                        updates["posterUrl"] = new_poster
+                if isinstance(doc.get("detailImages"), list):
+                    old_imgs = doc["detailImages"]
+                    new_imgs = [norm for u in old_imgs if (norm := normalize_media_url(u))]
+                    if new_imgs != old_imgs:
+                        updates["detailImages"] = new_imgs
+                for tf in ("price", "cast", "runtime", "timeGuidance", "ageLimit"):
+                    if doc.get(tf) in ("None", "null"):
+                        updates[tf] = ""
+                old_links = doc.get("bookingLinks")
+                new_links = merge_booking_links(old_links or [], [])
+                if new_links != (old_links if isinstance(old_links, list) else None):
                     updates["bookingLinks"] = new_links
                 if updates:
+                    updates["updatedAt"] = now_utc
                     performances.update_one({"_id": doc["_id"]}, {"$set": updates})
                     norm_count += 1
             if norm_count:
-                print(f"[+] Normalized venue/district/links on {norm_count} documents.")
+                print(f"[+] Normalized venue/district/media/links on {norm_count} documents.")
 
         total_after = total_before - len(removed_ids) if not dry_run else total_before
         print("\n" + "=" * 50)
@@ -210,9 +268,9 @@ def run_deduplication(dry_run: bool = False, uri: str | None = None):
         print(f"Duplicate clusters resolved: {len(duplicate_groups)}")
         print(f"Redundant documents removed: {len(removed_ids)}")
         print(f"Total clean documents after: {total_after}")
-        if not dry_run:
+        if not dry_run and backup_col_name:
             print(f"Backup preserved in: '{backup_col_name}'")
-        else:
+        elif dry_run:
             print("[DRY-RUN completed. No changes made to DB]")
         print("=" * 50 + "\n")
     finally:

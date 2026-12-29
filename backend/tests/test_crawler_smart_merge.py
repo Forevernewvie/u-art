@@ -837,7 +837,7 @@ def test_validate_data_quality_separates_hard_errors_and_warnings():
     assert any("ERR1" in e and "Invalid/reversed date" in e for e in hard_errors)
     assert any("ERR2" in e and "HTTP posterUrl" in e for e in hard_errors)
     assert any("ERR2" in e and "ticketlink" in e for e in hard_errors)
-    assert any("WARN1" in w and "Unmapped district" in w for w in warnings)
+    assert any("WARN1" in w and "Unmapped/invalid district" in w for w in warnings)
     assert any("WARN1" in w and "Unrecognized genre" in w for w in warnings)
     assert any("WARN1" in w and "Both list and detail" in w for w in warnings)
     assert any("WARN1" in w and "missing price" in w for w in warnings)
@@ -854,3 +854,311 @@ def test_main_email_report_skips_without_smtp_env(monkeypatch, capsys):
     crawler_main.send_email_report(10, 0, 2, "ok")
     captured = capsys.readouterr()
     assert "skipping email report" in captured.out
+
+
+def test_cycle_a_is_same_performance_rejects_false_merges():
+    from crawlers.base_crawler import is_same_performance
+
+    cases = [
+        (
+            {"title": "2027 신년음악회", "startDate": "2027.01.05", "venue": "울산문화예술회관 (대공연장)"},
+            {"title": "2027 어린이 뮤지컬", "startDate": "2027.01.05", "venue": "울산문화예술회관 (소공연장)"},
+        ),
+        (
+            {"title": "[울산중구] 피아노 독주회", "startDate": "2027.01.05", "venue": "중구문화의전당 (함월홀)"},
+            {"title": "[울산중구] 마술쇼", "startDate": "2027.01.05", "venue": "중구문화의전당 (달빛마루)"},
+        ),
+        (
+            {"title": "김민수 독주회", "startDate": "2027.01.05", "venue": "울산문화예술회관 (소공연장)"},
+            {"title": "이영희 독주회", "startDate": "2027.01.05", "venue": "울산문화예술회관 (소공연장)"},
+        ),
+        (
+            {"title": "봄", "startDate": "", "venue": ""},
+            {"title": "봄날은 간다", "startDate": "2027.03.01", "venue": "울산문화예술회관"},
+        ),
+        (
+            {"title": "갈라 콘서트", "startDate": "2027.02.01", "venue": "동구문화예술회관"},
+            {"title": "갈라 콘서트", "startDate": "2027.02.01", "venue": "울산문화예술회관"},
+        ),
+        (
+            {"id": "PF1", "source": "KOPIS", "title": "호두까기 인형 (오후)", "startDate": "2027.01.10", "venue": "울산문화예술회관 (대공연장)"},
+            {"id": "PF2", "source": "KOPIS", "title": "호두까기 인형 (저녁)", "startDate": "2027.01.10", "venue": "울산문화예술회관 (대공연장)"},
+        ),
+        (
+            {"title": "어린이뮤지컬 백설공주", "startDate": "2027.01.02", "venue": "울산문화예술회관 (소공연장)"},
+            {"title": "어린이뮤지컬 신데렐라", "startDate": "2027.01.02", "venue": "울산문화예술회관 (소공연장)"},
+        ),
+        (
+            {"title": "The Nutcracker", "startDate": "2027.01.02", "venue": "울산문화예술회관 (대공연장)"},
+            {"title": "The Lion King", "startDate": "2027.01.02", "venue": "울산문화예술회관 (대공연장)"},
+        ),
+    ]
+    for a, b in cases:
+        assert is_same_performance(a, b) is False, f"False merge between {a} and {b}"
+
+
+def test_cycle_a_save_performance_unique_index_and_first_insert_dedupe():
+    mock_db = mongomock.MongoClient().uart
+    mock_db.performances.create_index("id", unique=True)
+    crawler = MockBaseCrawler(mock_db)
+
+    # First insert must dedupe booking links and ignore non-http schemes
+    crawler.save_performance(
+        {
+            "id": "PF_FIRST",
+            "kopisId": "PF_FIRST",
+            "source": "KOPIS",
+            "title": "첫 저장 테스트",
+            "startDate": "2027.01.15",
+            "endDate": "2027.01.15",
+            "venue": "울산문화예술회관",
+            "bookingLinks": [
+                {"name": "공식", "url": "https://ucac.ulsan.go.kr"},
+                {
+                    "name": "울산문화예술회관 공식 예매",
+                    "url": "https://www.ulsan.go.kr/ucac/art/page.do?mnu_code=mnu001002&cmd=2&per_sn=900",
+                },
+                {"name": "위험", "url": "javascript:alert(1)"},
+            ],
+        }
+    )
+    doc = mock_db.performances.find_one({"id": "PF_FIRST"})
+    assert len(doc["bookingLinks"]) == 1
+    assert "per_sn=900" in doc["bookingLinks"][0]["url"]
+
+    # Two distinct KOPIS docs on same date/venue must never E11000 or overwrite each other
+    crawler.save_performance(
+        {
+            "id": "PF_A",
+            "kopisId": "PF_A",
+            "source": "KOPIS",
+            "title": "2027 신년음악회 (오후)",
+            "startDate": "2027.01.20",
+            "endDate": "2027.01.20",
+            "venue": "울산문화예술회관 (대공연장)",
+            "bookingLinks": [],
+        }
+    )
+    crawler.save_performance(
+        {
+            "id": "PF_B",
+            "kopisId": "PF_B",
+            "source": "KOPIS",
+            "title": "2027 신년음악회 (저녁)",
+            "startDate": "2027.01.20",
+            "endDate": "2027.01.20",
+            "venue": "울산문화예술회관 (대공연장)",
+            "bookingLinks": [],
+        }
+    )
+    assert mock_db.performances.count_documents({"startDate": "2027.01.20"}) == 2
+
+
+def test_cycle_a_booking_links_naver_items_https_and_kopis_upgrade():
+    from crawlers.base_crawler import merge_booking_links, normalize_booking_url
+
+    # Naver distinct items under the same bizes ID must both survive
+    naver = merge_booking_links(
+        [
+            {"name": "네이버 A", "url": "https://booking.naver.com/booking/12/bizes/123/items/111"},
+            {"name": "네이버 B", "url": "https://booking.naver.com/booking/12/bizes/123/items/222"},
+            {"name": "네이버 장소", "url": "https://booking.naver.com/booking/12/bizes/123"},
+        ],
+        [],
+    )
+    assert len(naver) == 2
+    assert {l["url"] for l in naver} == {
+        "https://booking.naver.com/booking/12/bizes/123/items/111",
+        "https://booking.naver.com/booking/12/bizes/123/items/222",
+    }
+
+    # HTTPS must always beat HTTP and preserve required query params
+    prefer = merge_booking_links(
+        [
+            {"name": "공식 예매", "url": "http://example.kr/show?id=1"},
+            {"name": "공식 예매", "url": "https://example.kr/show?id=1"},
+        ],
+        [],
+    )
+    assert len(prefer) == 1
+    assert prefer[0]["url"].startswith("https://")
+
+    ucac_params = merge_booking_links(
+        [
+            {"name": "울산문화예술회관", "url": "https://www.ulsan.go.kr/ucac/art/page.do?per_sn=590"},
+            {"name": "울산문화예술회관 공식 예매", "url": "https://www.ulsan.go.kr/ucac/art/page.do?mnu_code=mnu001002&cmd=2&per_sn=590"},
+        ],
+        [],
+    )
+    assert len(ucac_params) == 1
+    assert "mnu_code=mnu001002" in ucac_params[0]["url"]
+
+    # kopis.or.kr & uppercase HTTP upgrade
+    assert normalize_booking_url("http://www.kopis.or.kr/pblprfr/PF1") == "https://www.kopis.or.kr/pblprfr/PF1"
+    assert normalize_booking_url("HTTP://WWW.TICKETLINK.CO.KR/product/1") == "https://www.ticketlink.co.kr/product/1"
+    assert normalize_booking_url("javascript:alert(1)") == ""
+
+
+def test_cycle_a_date_rollover_kst_and_metadata_extraction():
+    import responses as resp_lib
+    from crawlers.base_crawler import canonical_date, parse_date_range
+
+    assert canonical_date("2026/12/29") == "2026.12.29"
+    assert canonical_date("2026.2.1") == "2026.02.01"
+    assert canonical_date("20261229") == "2026.12.29"
+    assert canonical_date("2026.02.31") == ""
+
+    assert parse_date_range("2026.12.28 ~ 1.6", datetime(2026, 12, 29)) == ("2026.12.28", "2027.01.06")
+    assert parse_date_range("2026.12.28 ~ 01.06(수)", datetime(2026, 12, 29)) == ("2026.12.28", "2027.01.06")
+    assert parse_date_range("2026.2.15 ~ 02.20", datetime(2026, 2, 1)) == ("2026.02.15", "2026.02.20")
+    assert parse_date_range("", datetime(2026, 12, 29)) == ("", "")
+
+    # Junggu extracts fn_egov_select deep link + detail metadata
+    mock_db = mongomock.MongoClient().uart
+    jc = JungGuCrawler.__new__(JungGuCrawler)
+    jc.client = None
+    jc.db = mock_db
+    jc.performances = mock_db.performances
+    jc.success_count = 0
+    jc.updated_count = 0
+    jc.error_log = ""
+
+    list_html = """
+    <ul class="board_list">
+      <li>
+        <div class="img_box">
+          <a href="#" onclick="javascript:fn_egov_select('P0001941');return false;">
+            <img src="/AttachUP/Program/Poster/d.jpg" />
+          </a>
+        </div>
+        <div class="info_box">
+          <div class="where_info">함월홀(2층)</div>
+          <p class="title_info">아트 온 스크린 - 발레 &lt;돈키호테&gt;</p>
+          <p class="date_info">2026.12.28 ~ 01.06</p>
+          <span class="genre_info">발레</span>
+          <span class="price_info">무료</span>
+        </div>
+      </li>
+    </ul>
+    """
+    detail_html = """
+    <ul class="info">
+      <li><span class="cate">공연 일시</span><span class="detail">2026.12.28 19:30</span></li>
+      <li><span class="cate">소요시간</span><span class="detail">90\xa0분</span></li>
+      <li><span class="cate">관람연령</span><span class="detail">8세 이상 관람가</span></li>
+    </ul>
+    """
+    with resp_lib.RequestsMock() as rsps:
+        rsps.add(
+            resp_lib.GET,
+            "https://artscenter.junggu.ulsan.kr/01_Menu/01.do",
+            body=list_html.encode("utf-8"),
+            content_type="text/html",  # no charset -> tests resp.content UTF-8 handling!
+            status=200,
+        )
+        rsps.add(
+            resp_lib.GET,
+            "https://artscenter.junggu.ulsan.kr/01_Menu/01_view.do",
+            body=detail_html.encode("utf-8"),
+            content_type="text/html",
+            status=200,
+        )
+        jc.fetch_data()
+
+    jdoc = mock_db.performances.find_one({})
+    assert jdoc["title"] == "아트 온 스크린 - 발레 <돈키호테>"
+    assert jdoc["venue"] == "중구문화의전당 (함월홀(2층))"
+    assert jdoc["endDate"] == "2027.01.06"
+    assert "prcValue=P0001941" in jdoc["bookingLinks"][0]["url"]
+    assert jdoc["runtime"] == "90분"
+    assert jdoc["ageLimit"] == "8세 이상 관람가"
+    assert jdoc["timeGuidance"] == "2026.12.28 19:30"
+
+
+def test_cycle_a_deduplicate_backup_pruning_and_validate_blind_spots():
+    from unittest.mock import patch
+    from deduplicate import run_deduplication
+    from validate_data_quality import evaluate_data_quality
+
+    mock_client = mongomock.MongoClient()
+    db = mock_client.uart
+    for i in range(8):
+        db[f"performances_backup_2026120{i}_000000"].insert_one({"id": f"old{i}"})
+    db.performances.insert_many(
+        [
+            {
+                "id": "PAST1",
+                "title": "종료 공연",
+                "startDate": "2026.12.01",
+                "endDate": "2026.12.28",
+                "venue": "울산문화예술회관",
+                "district": "남구",
+                "genre": "복합",
+                "state": "공연중",
+                "bookingLinks": None,
+                "price": "None",
+            },
+            {
+                "id": "START1",
+                "title": "오늘 시작",
+                "startDate": "2026.12.29",
+                "endDate": "2026.12.31",
+                "venue": "울산문화예술회관",
+                "district": "남구",
+                "genre": "클래식",
+                "state": "공연예정",
+                "bookingLinks": [],
+            },
+        ]
+    )
+    with patch("deduplicate.MongoClient", return_value=mock_client):
+        run_deduplication(dry_run=False, uri="mongodb://mock")
+
+    backups = sorted(n for n in db.list_collection_names() if n.startswith("performances_backup_"))
+    assert len(backups) <= 5
+    assert db.performances.find_one({"id": "PAST1"})["state"] == "공연완료"
+    assert db.performances.find_one({"id": "START1"})["state"] == "공연중"
+
+    # Validator catches empty DB, invalid calendar date, missing id, stale past state, sentinel price, detailImages HTTP
+    empty_errs, _ = evaluate_data_quality([], "2026.12.29")
+    assert empty_errs
+
+    bad_errs, bad_warns = evaluate_data_quality(
+        [
+            {
+                "id": "",
+                "title": "결함",
+                "startDate": "2026.02.31",
+                "endDate": "2026.02.31",
+                "venue": "울산문화예술회관",
+                "district": "서울",
+                "genre": "복합",
+                "state": "공연중",
+                "price": "None",
+                "posterUrl": "HTTP://www.kopis.or.kr/p.jpg",
+                "detailImages": ["http://www.kopis.or.kr/d.jpg"],
+                "bookingLinks": [{"name": "위험", "url": "javascript:alert(1)"}],
+            },
+            {
+                "id": "STALE_PAST",
+                "title": "지난 공연",
+                "startDate": "2026.12.01",
+                "endDate": "2026.12.10",
+                "venue": "울산문화예술회관",
+                "district": "남구",
+                "genre": "복합",
+                "state": "공연중",
+                "posterUrl": "https://kopis.or.kr/p.jpg",
+                "bookingLinks": [],
+            },
+        ],
+        "2026.12.29",
+    )
+    assert any("2026.02.31" in e for e in bad_errs)
+    assert any("missing id" in e.lower() or "empty id" in e.lower() for e in bad_errs)
+    assert any("posterUrl" in e for e in bad_errs)
+    assert any("detailImages" in e for e in bad_errs)
+    assert any("javascript:" in e for e in bad_errs)
+    assert any("STALE_PAST" in w for w in bad_warns)
+    assert any("서울" in w or "district" in w.lower() for w in bad_warns)
+    assert not any("복합" in w for w in bad_warns)

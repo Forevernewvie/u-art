@@ -8,6 +8,8 @@ part 'bookmark_view_model.g.dart';
 
 @riverpod
 class BookmarkNotifier extends _$BookmarkNotifier {
+  final Map<String, int> _toggleVersion = {};
+
   @override
   List<String> build() {
     final repo = ref.watch(bookmarkRepositoryProvider);
@@ -15,18 +17,31 @@ class BookmarkNotifier extends _$BookmarkNotifier {
   }
 
   Future<void> toggleBookmark(String id) async {
+    final version = (_toggleVersion[id] ?? 0) + 1;
+    _toggleVersion[id] = version;
+
     final repo = ref.read(bookmarkRepositoryProvider);
+    final notiService = ref.read(notificationServiceProvider);
+    final performanceRepo = ref.read(performanceRepositoryProvider);
+
     await repo.toggleBookmark(id);
+    if (!ref.mounted) return;
     state = repo.getBookmarks();
 
-    final notiService = ref.read(notificationServiceProvider);
     if (state.contains(id)) {
       try {
-        final performanceRepo = ref.read(performanceRepositoryProvider);
         final detail = await performanceRepo.getPerformanceDetail(id);
+        // Prevent ghost scheduling if user unbookmarked or toggled again mid-fetch
+        if (!ref.mounted ||
+            _toggleVersion[id] != version ||
+            !state.contains(id)) {
+          return;
+        }
         await notiService.scheduleD1Notification(detail);
       } catch (e) {
-        debugPrint('Failed to schedule bookmark notification for $id: $e');
+        if (kDebugMode) {
+          debugPrint('Failed to schedule bookmark notification for $id: $e');
+        }
       }
     } else {
       await notiService.cancelNotification(id);
@@ -37,6 +52,7 @@ class BookmarkNotifier extends _$BookmarkNotifier {
     if (ids.isEmpty) return;
     final repo = ref.read(bookmarkRepositoryProvider);
     await repo.removeBookmarks(ids);
+    if (!ref.mounted) return;
     state = repo.getBookmarks();
   }
 }

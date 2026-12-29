@@ -115,8 +115,12 @@ void main() {
 
         final notifier = container.read(searchViewModelProvider.notifier);
 
-        // Call search when _cachedAllPerformances is empty -> executes lines 45-51
+        // Initial build completed with empty list -> _hasLoaded prevents refetch storm on keystroke
         await notifier.search('봄의 소리', '클래식');
+        expect(container.read(searchViewModelProvider).value, isEmpty);
+
+        // Explicit refresh reloads from backend and applies last query/genre filter
+        await notifier.refresh();
 
         final searchState = container.read(searchViewModelProvider);
         expect(searchState.hasValue, isTrue);
@@ -400,7 +404,7 @@ void main() {
             'url',
             'err',
           );
-          expect(w, isA<Icon>());
+          expect(w, anyOf(isA<ColoredBox>(), isA<SizedBox>()));
         }
       }
     });
@@ -441,7 +445,7 @@ void main() {
             'url',
             'err',
           );
-          expect(w, isA<Icon>());
+          expect(w, isA<SizedBox>());
         }
       }
     });
@@ -490,7 +494,7 @@ void main() {
             'url',
             'err',
           );
-          expect(w, isA<Icon>());
+          expect(w, isA<ColoredBox>());
         }
       }
     });

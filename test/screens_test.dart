@@ -271,9 +271,11 @@ void main() {
     await tester.pump();
 
     // Tap calendar button with valid date format
+    await tester.ensureVisible(find.text('내 캘린더에 일정 추가'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('내 캘린더에 일정 추가'));
     await tester.pumpAndSettle();
-    expect(find.text('캘린더 접근 권한이 필요합니다. 설정에서 권한을 허용해주세요.'), findsOneWidget);
+    expect(find.text('캘린더 일정 추가가 취소되었거나 사용할 수 없습니다.'), findsOneWidget);
   });
 
   testWidgets('DetailScreen with invalid calendar date', (tester) async {
@@ -311,6 +313,8 @@ void main() {
     await tester.pumpAndSettle();
 
     // Tap calendar button with invalid date format (triggers error snackbar)
+    await tester.ensureVisible(find.text('내 캘린더에 일정 추가'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('내 캘린더에 일정 추가'));
     await tester.pump();
     expect(find.text('일정 형식이 올바르지 않아 추가할 수 없습니다.'), findsOneWidget);
@@ -332,7 +336,58 @@ void main() {
     await tester.pump();
 
     await tester.pumpAndSettle();
-    expect(find.textContaining('오류 발생'), findsOneWidget);
+    expect(find.textContaining('불러오지 못했습니다'), findsOneWidget);
+    expect(find.text('재시도'), findsOneWidget);
+  });
+
+  testWidgets('Accessibility guidelines pass on HomeScreen and SearchScreen', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    final samplePerf = Performance(
+      id: 'PF_A11Y',
+      title: '접근성 검증 공연',
+      startDate: '2027.01.10',
+      endDate: '2027.01.11',
+      venue: '울산문화예술회관 (대공연장)',
+      posterUrl: '',
+      genre: '클래식',
+      state: '공연예정',
+      district: '남구',
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        key: const ValueKey('home_a11y'),
+        overrides: [
+          homeViewModelProvider.overrideWith(
+            () => MockHomeViewModel([samplePerf]),
+          ),
+        ],
+        child: const MaterialApp(home: HomeScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+
+    await tester.pumpWidget(
+      ProviderScope(
+        key: const ValueKey('search_a11y'),
+        overrides: [
+          searchViewModelProvider.overrideWith(
+            () => MockSearchViewModel([samplePerf]),
+          ),
+        ],
+        child: const MaterialApp(home: SearchScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    handle.dispose();
   });
 }
 

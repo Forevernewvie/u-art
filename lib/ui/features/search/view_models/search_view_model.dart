@@ -55,24 +55,53 @@ bool matchesGenreFilter(String rawGenre, String selectedGenre) {
 @riverpod
 class SearchViewModel extends _$SearchViewModel {
   List<Performance> _cachedAllPerformances = [];
+  bool _hasLoaded = false;
+  Future<List<Performance>>? _inFlightLoad;
+  int _requestSeq = 0;
   String _lastQuery = '';
   String _lastGenre = '전체';
   String _lastDistrict = '전체';
 
   @override
   Future<List<Performance>> build() async {
-    _cachedAllPerformances = await _loadAllUlsanPerformances();
-    return _cachedAllPerformances;
+    _cachedAllPerformances = await _ensureLoaded();
+    return _filterPerformances(
+      _cachedAllPerformances,
+      _lastQuery,
+      _lastGenre,
+      _lastDistrict,
+    );
   }
 
   DateTime calculateEndDate(DateTime now) {
-    return now.add(const Duration(days: 120));
+    return DateTime(now.year, now.month, now.day + 120);
+  }
+
+  Future<List<Performance>> _ensureLoaded({bool forceRefresh = false}) async {
+    if (!forceRefresh && _hasLoaded) {
+      return _cachedAllPerformances;
+    }
+    if (!forceRefresh && _inFlightLoad != null) {
+      return _inFlightLoad!;
+    }
+    final future = _loadAllUlsanPerformances(forceRefresh: forceRefresh);
+    _inFlightLoad = future;
+    try {
+      final result = await future;
+      _cachedAllPerformances = result;
+      _hasLoaded = true;
+      return result;
+    } finally {
+      if (identical(_inFlightLoad, future)) {
+        _inFlightLoad = null;
+      }
+    }
   }
 
   Future<List<Performance>> _loadAllUlsanPerformances({
     bool forceRefresh = false,
   }) async {
-    final now = DateTime.now();
+    final now = kstNow();
     final endDate = calculateEndDate(now);
     final repo = ref.read(performanceRepositoryProvider);
     return repo.getPerformancesInRange(
@@ -88,24 +117,19 @@ class SearchViewModel extends _$SearchViewModel {
     String district = '전체',
   }) async {
     if (!ref.mounted) return;
+    final seq = ++_requestSeq;
     _lastQuery = query;
     _lastGenre = genre;
     _lastDistrict = district;
 
-    if (_cachedAllPerformances.isEmpty) {
+    if (!_hasLoaded) {
       state = const AsyncValue.loading();
       final res = await AsyncValue.guard(() async {
-        _cachedAllPerformances = await _loadAllUlsanPerformances();
-        return _filterPerformances(
-          _cachedAllPerformances,
-          query,
-          genre,
-          district,
-        );
+        final loaded = await _ensureLoaded();
+        return _filterPerformances(loaded, query, genre, district);
       });
-      if (ref.mounted) {
-        state = res;
-      }
+      if (!ref.mounted || seq != _requestSeq) return;
+      state = res;
     } else {
       final filtered = _filterPerformances(
         _cachedAllPerformances,
@@ -113,7 +137,7 @@ class SearchViewModel extends _$SearchViewModel {
         genre,
         district,
       );
-      if (ref.mounted) {
+      if (ref.mounted && seq == _requestSeq) {
         state = AsyncValue.data(filtered);
       }
     }
@@ -121,21 +145,19 @@ class SearchViewModel extends _$SearchViewModel {
 
   Future<void> refresh() async {
     if (!ref.mounted) return;
-    state = const AsyncValue.loading();
-    final res = await AsyncValue.guard(() async {
-      _cachedAllPerformances = await _loadAllUlsanPerformances(
-        forceRefresh: true,
-      );
-      return _filterPerformances(
-        _cachedAllPerformances,
-        _lastQuery,
-        _lastGenre,
-        _lastDistrict,
-      );
-    });
-    if (ref.mounted) {
-      state = res;
+    final seq = ++_requestSeq;
+    if (!state.hasValue) {
+      state = const AsyncValue.loading();
     }
+    final res = await AsyncValue.guard(() async {
+      final loaded = await _ensureLoaded(forceRefresh: true);
+      return _filterPerformances(loaded, _lastQuery, _lastGenre, _lastDistrict);
+    });
+    if (!ref.mounted || seq != _requestSeq) return;
+    if (res.hasError && state.hasValue) {
+      return;
+    }
+    state = res;
   }
 
   List<Performance> _filterPerformances(

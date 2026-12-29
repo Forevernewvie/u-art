@@ -1,12 +1,20 @@
 import os
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime
+from urllib.parse import urlparse
 from pymongo import MongoClient
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from crawlers.base_crawler import _booking_link_identity, normalize_venue_name
+from crawlers.base_crawler import (
+    HTTPS_UPGRADE_HOSTS,
+    MONGO_TIMEOUT_OPTIONS,
+    VALID_DISTRICTS,
+    _booking_link_identity,
+    normalize_venue_name,
+    today_kst_str,
+)
 
 DATE_RE = re.compile(r"^\d{4}\.\d{2}\.\d{2}$")
 KNOWN_GENRE_TOKENS = (
@@ -22,14 +30,38 @@ KNOWN_GENRE_TOKENS = (
     "발레",
     "서커스",
     "마술",
+    "복합",
     "기타",
 )
-HTTPS_REQUIRED_HOSTS = (
-    "http://www.ticketlink.co.kr/",
-    "http://ticket.interpark.com/",
-    "http://www.kopis.or.kr/",
-    "http://kopis.or.kr/",
-)
+VALID_STATES = frozenset({"공연예정", "공연중", "공연완료", "매진", "공연취소"})
+SENTINELS = frozenset({"None", "null"})
+
+
+def _is_valid_calendar_date(value: str) -> bool:
+    if not DATE_RE.match(value):
+        return False
+    try:
+        datetime.strptime(value, "%Y.%m.%d")
+        return True
+    except ValueError:
+        return False
+
+
+def _validate_url(url: str) -> tuple[bool, str]:
+    cleaned = url.strip()
+    if not cleaned:
+        return False, "empty"
+    try:
+        parsed = urlparse(cleaned)
+    except ValueError:
+        return False, "malformed"
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").lower()
+    if scheme not in ("http", "https") or not host:
+        return False, f"unsafe_scheme:{scheme}"
+    if scheme == "http" and host in HTTPS_UPGRADE_HOSTS:
+        return False, f"http_on_https_host:{host}"
+    return True, ""
 
 
 def evaluate_data_quality(docs: list[dict], today_str: str) -> tuple[list[str], list[str]]:
@@ -41,84 +73,128 @@ def evaluate_data_quality(docs: list[dict], today_str: str) -> tuple[list[str], 
     hard_errors: list[str] = []
     warnings: list[str] = []
 
+    if not docs:
+        hard_errors.append("Performances collection is empty (0 documents).")
+        print("[QUALITY] Checked 0 total docs: 1 hard errors, 0 warnings.")
+        return hard_errors, warnings
+
     seen_ids: set[str] = set()
+    seen_kopis_ids: set[str] = set()
     active_count = 0
 
     for doc in docs:
-        doc_id = str(doc.get("id") or "")
-        if doc_id:
+        doc_id = str(doc.get("id") or "").strip()
+        if not doc_id:
+            hard_errors.append(f"Empty/missing id on document: title={doc.get('title')!r}")
+        else:
             if doc_id in seen_ids:
                 hard_errors.append(f"Duplicate id detected: {doc_id}")
             seen_ids.add(doc_id)
 
+        kopis_id = str(doc.get("kopisId") or "").strip()
+        if kopis_id:
+            if kopis_id in seen_kopis_ids:
+                hard_errors.append(f"Duplicate kopisId detected: {kopis_id}")
+            seen_kopis_ids.add(kopis_id)
+
         if "isSoldOut" in doc:
             hard_errors.append(f"Deprecated 'isSoldOut' field present on {doc_id}")
 
+        title = str(doc.get("title") or "").strip()
+        if not title or title in SENTINELS:
+            hard_errors.append(f"Empty/invalid title on {doc_id}")
+
         start_d = str(doc.get("startDate") or "")
         end_d = str(doc.get("endDate") or "")
-        if not DATE_RE.match(start_d) or not DATE_RE.match(end_d) or end_d < start_d:
+        dates_valid = _is_valid_calendar_date(start_d) and _is_valid_calendar_date(end_d) and end_d >= start_d
+        if not dates_valid:
             hard_errors.append(f"Invalid/reversed date on {doc_id}: {start_d} ~ {end_d}")
-            continue
 
-        is_active = end_d >= today_str
-        if not is_active:
+        state = str(doc.get("state") or "").strip()
+        is_active = dates_valid and end_d >= today_str
+        if dates_valid and not is_active and state != "공연완료":
+            warnings.append(f"Past show stale state on {doc_id}: state={state!r}, endDate={end_d}")
+        if state and state not in VALID_STATES:
+            warnings.append(f"Unrecognized state on {doc_id}: {state!r}")
+
+        if not is_active and dates_valid:
             continue
-        active_count += 1
+        if is_active:
+            active_count += 1
+
+        if is_active and state == "공연완료":
+            warnings.append(f"Active show prematurely marked 공연완료: {doc_id} (endDate={end_d})")
 
         poster = str(doc.get("posterUrl") or "").strip()
-        if not poster:
-            hard_errors.append(f"Active show missing posterUrl: {doc_id} ({doc.get('title')})")
-        elif poster.startswith("http://"):
-            hard_errors.append(f"Active show has HTTP posterUrl: {doc_id} ({poster})")
+        if not poster or poster in SENTINELS:
+            hard_errors.append(f"Active show missing posterUrl: {doc_id} ({title})")
+        else:
+            ok, reason = _validate_url(poster)
+            if not ok:
+                hard_errors.append(f"Active show invalid HTTP posterUrl ({reason}): {doc_id} ({poster})")
+
+        for img_url in doc.get("detailImages") or []:
+            ok, reason = _validate_url(str(img_url or ""))
+            if not ok:
+                hard_errors.append(f"Active show invalid/HTTP detailImages ({reason}): {doc_id} ({img_url})")
 
         links = doc.get("bookingLinks") or []
         identities: set[str] = set()
-        detail_prefixes: set[str] = set()
-        list_prefixes: set[str] = set()
+        detail_scopes: set[str] = set()
+        list_scopes: set[str] = set()
 
         for link in links:
+            if not isinstance(link, dict):
+                hard_errors.append(f"Non-object bookingLink on {doc_id}")
+                continue
             url = str(link.get("url") or "").strip()
-            if any(url.startswith(prefix) for prefix in HTTPS_REQUIRED_HOSTS):
-                hard_errors.append(f"HTTP URL on HTTPS-capable host for {doc_id}: {url}")
-            if url:
-                identity, is_detail = _booking_link_identity(url)
-                if identity in identities:
-                    warnings.append(
-                        f"Duplicate canonical booking link on {doc_id}: {identity} ({url})"
-                    )
-                identities.add(identity)
-                prefix = identity.split(":", 1)[0]
-                if prefix in ("ucac", "junggu"):
-                    if is_detail:
-                        detail_prefixes.add(prefix)
-                    else:
-                        list_prefixes.add(prefix)
+            ok, reason = _validate_url(url)
+            if not ok:
+                hard_errors.append(f"Invalid/HTTP bookingLink ({reason}) on {doc_id}: {url}")
+                continue
+            identity, is_detail = _booking_link_identity(url)
+            if identity in identities:
+                warnings.append(
+                    f"Duplicate canonical booking link on {doc_id}: {identity} ({url})"
+                )
+            identities.add(identity)
+            prefix = identity.split(":", 1)[0]
+            if prefix in ("ucac", "junggu"):
+                (detail_scopes if is_detail else list_scopes).add(prefix)
+            elif prefix == "naver":
+                parts = identity.split(":")
+                if len(parts) >= 2:
+                    scope = f"naver:{parts[1]}"
+                    (detail_scopes if is_detail else list_scopes).add(scope)
 
-        for prefix in detail_prefixes & list_prefixes:
+        for scope in detail_scopes & list_scopes:
             warnings.append(
-                f"Both list and detail booking links present on {doc_id} for host '{prefix}'"
+                f"Both list and detail booking links present on {doc_id} for scope '{scope}'"
             )
 
-        venue = str(doc.get("venue") or "")
-        if normalize_venue_name(venue) != venue:
+        venue = str(doc.get("venue") or "").strip()
+        if not venue:
+            hard_errors.append(f"Active show missing venue: {doc_id}")
+        elif normalize_venue_name(venue) != venue:
             warnings.append(f"Unnormalized venue name on {doc_id}: {venue!r}")
 
         district = str(doc.get("district") or "").strip()
-        if not district or district == "전체":
-            warnings.append(f"Unmapped district on {doc_id}: venue={venue!r}")
+        if district not in VALID_DISTRICTS:
+            warnings.append(f"Unmapped/invalid district on {doc_id}: district={district!r}, venue={venue!r}")
 
         genre = str(doc.get("genre") or "").strip()
-        if not genre or not any(tok in genre for tok in KNOWN_GENRE_TOKENS):
+        if not genre or genre in SENTINELS or not any(tok in genre for tok in KNOWN_GENRE_TOKENS):
             warnings.append(
-                f"Unrecognized genre on {doc_id}: genre={genre!r}, title={doc.get('title')!r}"
+                f"Unrecognized genre on {doc_id}: genre={genre!r}, title={title!r}"
             )
 
-        if not str(doc.get("price") or "").strip():
-            warnings.append(f"Active show missing price: {doc_id} ({doc.get('title')})")
+        price = str(doc.get("price") or "").strip()
+        if not price or price in SENTINELS:
+            warnings.append(f"Active show missing price: {doc_id} ({title})")
 
         if not links:
             warnings.append(
-                f"Active show has empty bookingLinks: {doc_id} ({doc.get('title')})"
+                f"Active show has empty bookingLinks: {doc_id} ({title})"
             )
 
     print(
@@ -126,6 +202,10 @@ def evaluate_data_quality(docs: list[dict], today_str: str) -> tuple[list[str], 
         f"{len(hard_errors)} hard errors, {len(warnings)} warnings."
     )
     return hard_errors, warnings
+
+
+def _escape_md_inline(text: str) -> str:
+    return text.replace("`", "'").replace("\r", " ").replace("\n", " ")
 
 
 def _write_summary(hard_errors: list[str], warnings: list[str]):
@@ -137,11 +217,11 @@ def _write_summary(hard_errors: list[str], warnings: list[str]):
         lines.append("- All checks passed with **0 errors** and **0 warnings**.")
     if hard_errors:
         lines.append(f"#### Hard Errors ({len(hard_errors)})")
-        lines.extend(f"- {err}" for err in hard_errors)
+        lines.extend(f"- `{_escape_md_inline(err)}`" for err in hard_errors)
         lines.append("")
     if warnings:
         lines.append(f"#### Warnings ({len(warnings)})")
-        lines.extend(f"- {w}" for w in warnings)
+        lines.extend(f"- `{_escape_md_inline(w)}`" for w in warnings)
         lines.append("")
     with open(summary_path, "a", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
@@ -153,13 +233,13 @@ def main() -> int:
         print("ERROR: MONGO_URI environment variable is required")
         return 1
 
-    client = MongoClient(mongo_uri)
+    client = MongoClient(mongo_uri, **MONGO_TIMEOUT_OPTIONS)
     try:
         docs = list(client.uart.performances.find({}))
     finally:
         client.close()
 
-    today_str = datetime.now(timezone.utc).strftime("%Y.%m.%d")
+    today_str = today_kst_str()
     hard_errors, warnings = evaluate_data_quality(docs, today_str)
 
     for w in warnings:

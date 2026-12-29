@@ -6,6 +6,13 @@ on:
       - 'v*'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build-android:
     name: Build Android APK
@@ -15,6 +22,8 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Java
         uses: actions/setup-java@v5
@@ -32,11 +41,20 @@ jobs:
       - name: Install Dependencies
         run: flutter pub get
 
+      - name: Analyze & Test Before Release
+        run: |
+          flutter analyze
+          flutter test
+
       - name: Build Release APK
         env:
           UART_API_BASE_URL: ${{ vars.UART_API_BASE_URL }}
         run: |
           if [ -n "$UART_API_BASE_URL" ]; then
+            case "$UART_API_BASE_URL" in
+              https://*) ;;
+              *) echo "ERROR: UART_API_BASE_URL must use https://" && exit 1 ;;
+            esac
             flutter build apk --release --dart-define=UART_API_BASE_URL="$UART_API_BASE_URL"
           else
             flutter build apk --release
@@ -47,3 +65,5 @@ jobs:
         with:
           name: u-art-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 30

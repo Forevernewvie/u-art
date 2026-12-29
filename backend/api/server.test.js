@@ -39,17 +39,41 @@ function withMockedConnectedDb(t, { findImpl, findOneImpl }) {
   });
 }
 
+function makeQueryChain(result) {
+  return {
+    sort() {
+      return this;
+    },
+    skip() {
+      return this;
+    },
+    limit() {
+      return this;
+    },
+    maxTimeMS() {
+      return this;
+    },
+    lean: async () => result,
+  };
+}
+
 describe('U-Art Node.js API (ESM / Express 5 / Mongoose 9)', () => {
-  test('GET /api/health returns sanitized status without leaking URI or X-Powered-By', async () => {
-    const res = await request(app).get('/api/health');
-    assert.equal(res.status, 200);
-    assert.equal(res.body.status, 'OK');
-    assert.ok(res.body.timestamp);
-    assert.ok(res.body.mongo);
-    assert.equal(typeof res.body.configured, 'boolean');
-    assert.equal(res.body.uriPreview, undefined);
-    assert.equal(res.body.mongoError, undefined);
-    assert.equal(res.headers['x-powered-by'], undefined);
+  test('GET /api/health returns 503 DEGRADED when disconnected and 200 OK when connected', async (t) => {
+    const down = await request(app).get('/api/health');
+    assert.equal(down.status, 503);
+    assert.equal(down.body.status, 'DEGRADED');
+    assert.equal(down.body.mongo, 'disconnected');
+    assert.equal(down.headers['x-powered-by'], undefined);
+    assert.equal(down.headers['x-content-type-options'], 'nosniff');
+    assert.equal(down.headers['x-frame-options'], 'DENY');
+    assert.equal(down.headers['cache-control'], 'no-store');
+    assert.equal(down.body.uriPreview, undefined);
+
+    withMockedConnectedDb(t, {});
+    const up = await request(app).get('/api/health');
+    assert.equal(up.status, 200);
+    assert.equal(up.body.status, 'OK');
+    assert.equal(up.body.mongo, 'connected');
   });
 
   test('GET /api/performances/:id returns 503 when DB is disconnected', async () => {
@@ -66,9 +90,12 @@ describe('U-Art Node.js API (ESM / Express 5 / Mongoose 9)', () => {
     assert.equal(res.body.error, 'Database unavailable');
   });
 
-  test('GET /api/performances returns sorted filtered records end-to-end when DB is connected', async (t) => {
+  test('GET /api/performances returns sorted filtered records with pagination & maxTimeMS', async (t) => {
     let capturedFilter;
     let capturedSort;
+    let capturedSkip;
+    let capturedLimit;
+    let capturedMaxTime;
     const sampleDocs = [
       {
         id: 'PF305766',
@@ -85,12 +112,23 @@ describe('U-Art Node.js API (ESM / Express 5 / Mongoose 9)', () => {
       findImpl: (filter) => {
         capturedFilter = filter;
         return {
-          sort: (sortObj) => {
+          sort(sortObj) {
             capturedSort = sortObj;
-            return {
-              lean: async () => sampleDocs,
-            };
+            return this;
           },
+          skip(n) {
+            capturedSkip = n;
+            return this;
+          },
+          limit(n) {
+            capturedLimit = n;
+            return this;
+          },
+          maxTimeMS(n) {
+            capturedMaxTime = n;
+            return this;
+          },
+          lean: async () => sampleDocs,
         };
       },
     });
@@ -102,11 +140,16 @@ describe('U-Art Node.js API (ESM / Express 5 / Mongoose 9)', () => {
         q: '백설(공주)',
         stdate: '2026.12.29',
         eddate: '2027.01.31',
+        limit: '10',
+        page: '2',
       });
 
     assert.equal(res.status, 200);
     assert.deepEqual(res.body, sampleDocs);
     assert.deepEqual(capturedSort, { startDate: 1 });
+    assert.equal(capturedSkip, 10);
+    assert.equal(capturedLimit, 10);
+    assert.equal(capturedMaxTime, 5000);
     assert.deepEqual(capturedFilter.genre, { $regex: '뮤지컬', $options: 'i' });
     assert.deepEqual(capturedFilter.$or, [
       { title: { $regex: '백설\\(공주\\)', $options: 'i' } },
@@ -116,56 +159,76 @@ describe('U-Art Node.js API (ESM / Express 5 / Mongoose 9)', () => {
     assert.deepEqual(capturedFilter.startDate, { $lte: '2027.01.31' });
   });
 
-  test('GET /api/performances/:id returns 200 for hit and 404 for miss', async (t) => {
-    const sampleDoc = {
-      id: 'PF305766',
-      kopisId: 'PF305766',
-      title: '백설공주 [울산]',
-      price: '전석 20,000원',
-      cast: '홍길동',
-      runtime: '60분',
-      detailImages: ['https://kopis.or.kr/upload/detail.jpg'],
-      bookingLinks: [{ name: '인터파크', url: 'https://tickets.interpark.com' }],
-    };
+  test('GET /api/performances rejects null bytes, array params, long strings, invalid/reversed dates, bad limit', async (t) => {
+    withMockedConnectedDb(t, {
+      findImpl: () => makeQueryChain([]),
+    });
+
+    const badCases = [
+      '/api/performances?q=foo%00bar',
+      '/api/performances?genre=a%00b',
+      '/api/performances?q=a&q=b',
+      `/api/performances?q=${'a'.repeat(200)}`,
+      '/api/performances?stdate=2026.02.31',
+      '/api/performances?stdate=2026-12-29',
+      '/api/performances?stdate=2027.02.01&eddate=2027.01.01',
+      '/api/performances?limit=0',
+      '/api/performances?limit=9999',
+      '/api/performances?page=0',
+      '/api/performances?state=INVALID',
+      '/api/performances?q=%FF%FE',
+    ];
+
+    for (const url of badCases) {
+      const res = await request(app).get(url);
+      assert.equal(res.status, 400, `Expected 400 for ${url}, got ${res.status}`);
+      assert.ok(res.body.error);
+    }
+  });
+
+  test('GET /api/performances/:id validates id format, handles malformed UTF-8 as 400, and returns JSON 404 for unknown routes', async (t) => {
+    const sampleDoc = { id: 'PF305766', kopisId: 'PF305766', title: '백설공주 [울산]' };
 
     withMockedConnectedDb(t, {
       findOneImpl: (query) => ({
+        maxTimeMS() {
+          return this;
+        },
         lean: async () =>
-          query.$or.some((clause) => clause.id === 'PF305766')
-            ? sampleDoc
-            : null,
+          query.$or.some((clause) => clause.id === 'PF305766') ? sampleDoc : null,
       }),
     });
 
-    const hit = await request(app).get('/api/performances/PF305766');
-    assert.equal(hit.status, 200);
-    assert.deepEqual(hit.body, sampleDoc);
+    assert.equal((await request(app).get('/api/performances/PF305766')).status, 200);
+    assert.equal((await request(app).get('/api/performances/MISSING_ID')).status, 404);
+    assert.equal((await request(app).get('/api/performances/%20%20')).status, 400);
+    assert.equal((await request(app).get('/api/performances/foo%00bar')).status, 400);
+    assert.equal((await request(app).get('/api/performances/%E0%A4%A')).status, 400);
 
-    const miss = await request(app).get('/api/performances/MISSING_ID');
-    assert.equal(miss.status, 404);
-    assert.equal(miss.body.error, 'Performance not found');
-  });
-
-  test('GET /api/performances/:id returns 400 for whitespace id', async (t) => {
-    withMockedConnectedDb(t, {
-      findOneImpl: () => {
-        throw new Error('Should not query DB for blank id');
-      },
-    });
-
-    const res = await request(app).get('/api/performances/%20%20');
-    assert.equal(res.status, 400);
-    assert.equal(res.body.error, 'Invalid performance id');
+    const unknown = await request(app).get('/api/does-not-exist');
+    assert.equal(unknown.status, 404);
+    assert.deepEqual(unknown.body, { error: 'Not found' });
   });
 
   test('Express 5 error middleware sanitizes unexpected DB errors as 500 JSON', async (t) => {
+    t.mock.method(console, 'error', () => {});
     withMockedConnectedDb(t, {
       findImpl: () => ({
-        sort: () => ({
-          lean: async () => {
-            throw new Error('secret-mongo-stack-trace');
-          },
-        }),
+        sort() {
+          return this;
+        },
+        skip() {
+          return this;
+        },
+        limit() {
+          return this;
+        },
+        maxTimeMS() {
+          return this;
+        },
+        lean: async () => {
+          throw new Error('secret-mongo-stack-trace');
+        },
       }),
     });
 
@@ -181,7 +244,7 @@ describe('U-Art Node.js API (ESM / Express 5 / Mongoose 9)', () => {
     );
   });
 
-  test('buildPerformanceFilter escapes regex and drops non-string query operators', () => {
+  test('buildPerformanceFilter escapes regex, drops invalid operators, supports one-sided dates', () => {
     const filter = buildPerformanceFilter({
       genre: '전체',
       district: '중구',
@@ -198,16 +261,7 @@ describe('U-Art Node.js API (ESM / Express 5 / Mongoose 9)', () => {
       { title: { $regex: '콘서트\\.\\*', $options: 'i' } },
       { venue: { $regex: '콘서트\\.\\*', $options: 'i' } },
     ]);
-    assert.equal(filter.startDate, undefined);
     assert.equal(filter.endDate, undefined);
-  });
-
-  test('buildPerformanceFilter sets date range when both stdate and eddate are strings', () => {
-    const filter = buildPerformanceFilter({
-      stdate: '2026.12.29',
-      eddate: '2027.01.12',
-    });
-    assert.deepEqual(filter.endDate, { $gte: '2026.12.29' });
-    assert.deepEqual(filter.startDate, { $lte: '2027.01.12' });
+    assert.deepEqual(filter.startDate, { $lte: '2027.01.31' });
   });
 });

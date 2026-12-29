@@ -7,26 +7,28 @@ part 'home_view_model.g.dart';
 
 @riverpod
 class HomeViewModel extends _$HomeViewModel {
+  int _refreshSeq = 0;
+
   @override
   Future<List<Performance>> build() async {
-    return _fetchPerformances();
-  }
-
-  Future<List<Performance>> _fetchPerformances({
-    bool forceRefresh = false,
-  }) async {
     final repo = ref.watch(performanceRepositoryProvider);
-    return repo.getUpcomingPerformances(forceRefresh: forceRefresh);
+    return repo.getUpcomingPerformances();
   }
 
   Future<void> refresh() async {
-    state = const AsyncValue.loading();
+    final seq = ++_refreshSeq;
+    // Keep previous data visible while refreshing so RefreshIndicator stays mounted
+    if (!state.hasValue) {
+      state = const AsyncValue.loading();
+    }
     final res = await AsyncValue.guard(() {
       final repo = ref.read(performanceRepositoryProvider);
       return repo.getUpcomingPerformances(forceRefresh: true);
     });
-    if (ref.mounted) {
-      state = res;
+    if (!ref.mounted || seq != _refreshSeq) return;
+    if (res.hasError && state.hasValue) {
+      return;
     }
+    state = res;
   }
 }

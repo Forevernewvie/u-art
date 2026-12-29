@@ -13,27 +13,40 @@ BookmarkRepository bookmarkRepository(Ref ref) {
 class BookmarkRepository {
   static const String _key = 'bookmarked_performances';
   final SharedPreferences _prefs;
+  Future<void> _mutationQueue = Future.value();
 
   BookmarkRepository(this._prefs);
 
   List<String> getBookmarks() {
-    return _prefs.getStringList(_key) ?? [];
+    final raw = _prefs.getStringList(_key) ?? const [];
+    return raw.toSet().toList();
   }
 
-  Future<void> toggleBookmark(String id) async {
-    final bookmarks = getBookmarks();
-    if (bookmarks.contains(id)) {
-      bookmarks.remove(id);
-    } else {
-      bookmarks.add(id);
-    }
-    await _prefs.setStringList(_key, bookmarks);
+  Future<void> _enqueue(Future<void> Function() task) {
+    final next = _mutationQueue.then((_) => task());
+    _mutationQueue = next.catchError((_) {});
+    return next;
   }
 
-  Future<void> removeBookmarks(List<String> idsToRemove) async {
-    final bookmarks = getBookmarks();
-    bookmarks.removeWhere((id) => idsToRemove.contains(id));
-    await _prefs.setStringList(_key, bookmarks);
+  Future<void> toggleBookmark(String id) {
+    return _enqueue(() async {
+      final bookmarks = getBookmarks();
+      if (bookmarks.contains(id)) {
+        bookmarks.removeWhere((item) => item == id);
+      } else {
+        bookmarks.add(id);
+      }
+      await _prefs.setStringList(_key, bookmarks);
+    });
+  }
+
+  Future<void> removeBookmarks(List<String> idsToRemove) {
+    return _enqueue(() async {
+      final removeSet = idsToRemove.toSet();
+      final bookmarks = getBookmarks()
+        ..removeWhere((id) => removeSet.contains(id));
+      await _prefs.setStringList(_key, bookmarks);
+    });
   }
 
   bool isBookmarked(String id) {

@@ -6,8 +6,13 @@ class UartApiService {
   final String baseUrl;
   final http.Client _client;
 
-  UartApiService(this.baseUrl, {http.Client? client})
-    : _client = client ?? http.Client();
+  UartApiService(String rawBaseUrl, {http.Client? client})
+    : baseUrl = rawBaseUrl.trim().replaceAll(RegExp(r'/+$'), ''),
+      _client = client ?? http.Client();
+
+  void close() {
+    _client.close();
+  }
 
   Future<List<Performance>> getPerformances({
     String? genre,
@@ -34,11 +39,16 @@ class UartApiService {
     final response = await _client.get(uri);
 
     if (response.statusCode == 200) {
-      final jsonList =
-          json.decode(utf8.decode(response.bodyBytes)) as List<dynamic>;
-      return jsonList
+      final decoded = json.decode(
+        utf8.decode(response.bodyBytes, allowMalformed: true),
+      );
+      if (decoded is! List<dynamic>) {
+        throw const FormatException('Unexpected performances response format');
+      }
+      return decoded
           .whereType<Map<String, dynamic>>()
           .map(Performance.fromJson)
+          .where((p) => p.id.isNotEmpty)
           .toList();
     }
     throw Exception(
@@ -53,9 +63,13 @@ class UartApiService {
     final response = await _client.get(uri);
 
     if (response.statusCode == 200) {
-      final jsonMap =
-          json.decode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
-      return PerformanceDetail.fromJson(jsonMap);
+      final decoded = json.decode(
+        utf8.decode(response.bodyBytes, allowMalformed: true),
+      );
+      if (decoded is! Map<String, dynamic>) {
+        throw const FormatException('Unexpected detail response format');
+      }
+      return PerformanceDetail.fromJson(decoded);
     }
     throw Exception(
       'Failed to load performance detail from U-Art API (HTTP ${response.statusCode})',

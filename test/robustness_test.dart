@@ -384,8 +384,58 @@ void main() {
       final decDate = DateTime(2026, 12, 29);
       expect(
         vm.calculateEndDate(decDate),
-        decDate.add(const Duration(days: 120)),
+        DateTime(decDate.year, decDate.month, decDate.day + 120),
       );
     });
+
+    test(
+      'Cycle C: KST helpers, strict dates, URL safety, sentinel cleanup',
+      () {
+        // 15:00 UTC Dec 29 == 00:00 KST Dec 30
+        expect(
+          formatDateDot(kstNow(DateTime.utc(2026, 12, 29, 15, 0))),
+          '2026.12.30',
+        );
+        expect(
+          formatDateDot(kstNow(DateTime.utc(2026, 12, 31, 18, 0))),
+          '2027.01.01',
+        );
+        expect(parseStrictDateDot('2026.02.31'), isNull);
+        expect(parseStrictDateDot('2026-12-29'), DateTime(2026, 12, 29));
+        expect(normalizeBookingUrl('javascript:alert(1)'), '');
+        expect(
+          normalizeBookingUrl('HTTP://WWW.KOPIS.OR.KR/pblprfr/PF1'),
+          'https://www.kopis.or.kr/pblprfr/PF1',
+        );
+        expect(mapVenueToDistrict('강남구민회관'), '전체');
+        expect(mapVenueToDistrict('강동구아트센터'), '전체');
+        expect(mapVenueToDistrict('강북구문화회관'), '전체');
+
+        final detail = PerformanceDetail.fromJson({
+          'id': 'PF_CLEAN',
+          'title': '정리 테스트',
+          'ageLimit': 'None',
+          'cast': 'null',
+          'district': ' 남구 ',
+          'detailImages': [
+            null,
+            'javascript:alert(1)',
+            'http://www.kopis.or.kr/a.jpg',
+          ],
+          'bookingLinks': [
+            {'name': '위험', 'url': 'javascript:alert(1)'},
+            {
+              'name': '정상',
+              'url': 'https://booking.naver.com/booking/12/bizes/1/items/2',
+            },
+          ],
+        });
+        expect(detail.ageLimit, '전체관람가');
+        expect(detail.cast, '출연진 정보 없음');
+        expect(detail.district, '남구');
+        expect(detail.detailImages, ['https://kopis.or.kr/a.jpg']);
+        expect(detail.bookingLinks.length, 1);
+      },
+    );
   });
 }

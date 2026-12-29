@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
-import 'package:intl/intl.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:u_art/data/models/performance.dart';
 import 'package:u_art/data/repositories/performance_repository.dart';
@@ -10,9 +9,6 @@ part 'bookmark_list_view_model.g.dart';
 
 @riverpod
 class BookmarkListViewModel extends _$BookmarkListViewModel {
-  static final DateFormat _dotDateFormat = DateFormat('yyyy.MM.dd');
-  static final RegExp _canonicalDatePattern = RegExp(r'^\d{4}\.\d{2}\.\d{2}$');
-
   @override
   Future<List<PerformanceDetail>> build() async {
     return _fetchBookmarkedDetails();
@@ -23,7 +19,8 @@ class BookmarkListViewModel extends _$BookmarkListViewModel {
     if (bookmarks.isEmpty) return [];
 
     final repo = ref.read(performanceRepositoryProvider);
-    final nowStr = _dotDateFormat.format(DateTime.now());
+    final nowStr = formatDateDot(kstNow());
+    Object? lastError;
 
     final fetched = await Future.wait(
       bookmarks.map((id) async {
@@ -31,20 +28,26 @@ class BookmarkListViewModel extends _$BookmarkListViewModel {
           final detail = await repo.getPerformanceDetail(id);
           return (bookmarkId: id, detail: detail);
         } catch (e) {
-          debugPrint('Failed to fetch bookmarked performance $id: $e');
+          lastError = e;
+          if (kDebugMode) {
+            debugPrint('Failed to fetch bookmarked performance $id: $e');
+          }
           return null;
         }
       }),
     );
+
+    if (fetched.every((entry) => entry == null)) {
+      throw lastError ?? Exception('찜한 공연 정보를 불러오지 못했습니다.');
+    }
 
     final details = <PerformanceDetail>[];
     final expiredIds = <String>[];
 
     for (final entry in fetched) {
       if (entry == null) continue;
-      final normalizedEnd = entry.detail.endDate.trim().replaceAll('-', '.');
-      if (_canonicalDatePattern.hasMatch(normalizedEnd) &&
-          normalizedEnd.compareTo(nowStr) < 0) {
+      final parsedEnd = parseStrictDateDot(entry.detail.endDate);
+      if (parsedEnd != null && formatDateDot(parsedEnd).compareTo(nowStr) < 0) {
         expiredIds.add(entry.bookmarkId);
       } else {
         details.add(entry.detail);
@@ -58,7 +61,14 @@ class BookmarkListViewModel extends _$BookmarkListViewModel {
       });
     }
 
-    details.sort((a, b) => a.startDate.compareTo(b.startDate));
+    details.sort((a, b) {
+      final da = parseStrictDateDot(a.startDate);
+      final db = parseStrictDateDot(b.startDate);
+      if (da == null && db == null) return 0;
+      if (da == null) return 1;
+      if (db == null) return -1;
+      return da.compareTo(db);
+    });
     return details;
   }
 }

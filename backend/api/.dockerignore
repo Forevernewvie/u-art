@@ -1,0 +1,5 @@
+node_modules
+server.test.js
+.env*
+.git
+npm-debug.log

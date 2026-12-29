@@ -18,9 +18,9 @@ class KopisDisclaimer extends StatelessWidget {
           const Text(
             '※ KOPIS(공연예술통합전산망) 제공 데이터 안내',
             style: TextStyle(
-              fontSize: 11,
+              fontSize: 12,
               fontWeight: FontWeight.bold,
-              color: Colors.white30,
+              color: Colors.white60,
             ),
             textAlign: TextAlign.center,
           ),
@@ -30,8 +30,8 @@ class KopisDisclaimer extends StatelessWidget {
             '· 제공기관 : KOPIS 공연예술통합전산망 및 울산 관내 공연장\n'
             '· 실제 예매 현황·가격·일정은 각 공연장 및 공식 예매처에서 최종 확인해 주세요.',
             style: const TextStyle(
-              fontSize: 10,
-              color: Colors.white30,
+              fontSize: 12,
+              color: Colors.white60,
               height: 1.4,
             ),
             textAlign: TextAlign.center,

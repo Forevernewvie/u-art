@@ -7,9 +7,12 @@ on:
     branches: ["main", "develop"]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   flutter_test:
@@ -20,12 +23,8 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
-
-      - name: Set up Java
-        uses: actions/setup-java@v5
         with:
-          distribution: 'zulu'
-          java-version: '17'
+          persist-credentials: false
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -54,6 +53,8 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -63,7 +64,7 @@ jobs:
           cache-dependency-path: backend/requirements-test.txt
 
       - name: Install Python Test Dependencies
-        run: pip install -r backend/requirements-test.txt
+        run: pip install -r backend/crawler/requirements.txt -r backend/requirements-test.txt
 
       - name: Run Python Crawler & Smart Merge Tests
         run: python -m pytest backend/tests/
@@ -78,6 +79,10 @@ jobs:
       - name: Install Node API Dependencies
         working-directory: backend/api
         run: npm ci
+
+      - name: Audit Production Node Dependencies
+        working-directory: backend/api
+        run: npm audit --omit=dev --audit-level=high
 
       - name: Run Node.js API Tests
         working-directory: backend/api

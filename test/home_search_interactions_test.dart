@@ -101,7 +101,7 @@ void main() {
     // loading
 
     await tester.pumpAndSettle();
-    expect(find.textContaining('오류가 발생했습니다.'), findsOneWidget);
+    expect(find.textContaining('불러오지 못했습니다.'), findsOneWidget);
     await tester.tap(find.text('재시도'));
     await tester.pumpAndSettle();
   });
