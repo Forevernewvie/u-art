@@ -102,6 +102,8 @@ void main() {
 
     await tester.pumpAndSettle();
     expect(find.textContaining('오류가 발생했습니다.'), findsOneWidget);
+    await tester.tap(find.text('재시도'));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('SearchScreen interactions and error states', (tester) async {
@@ -241,11 +243,17 @@ class MockHomeViewModel extends HomeViewModel {
   MockHomeViewModel(this._data);
   @override
   Future<List<Performance>> build() async => _data;
+  @override
+  Future<void> refresh() async {
+    state = AsyncData(_data);
+  }
 }
 
 class MockHomeViewModelError extends HomeViewModel {
   @override
   Future<List<Performance>> build() async => throw Exception('error');
+  @override
+  Future<void> refresh() async {}
 }
 
 class MockSearchViewModel extends SearchViewModel {

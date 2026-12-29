@@ -20,7 +20,7 @@ fi
 
 echo ""
 echo "▶ [1/5] Checking Dart Formatting..."
-dart format --output=none --set-exit-if-changed lib test
+dart format --output=none --set-exit-if-changed lib test integration_test
 echo "✔ Formatting clean"
 
 echo ""

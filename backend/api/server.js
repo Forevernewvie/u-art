@@ -1,8 +1,9 @@
-const express = require('express');
-const mongoose = require('mongoose');
-const cors = require('cors');
+import { pathToFileURL } from 'node:url';
+import express from 'express';
+import mongoose from 'mongoose';
+import cors from 'cors';
 
-const app = express();
+export const app = express();
 app.disable('x-powered-by');
 app.use(cors());
 app.use(express.json());
@@ -11,7 +12,7 @@ const MONGO_URI = process.env.MONGO_URI || '';
 const RETRY_DELAY_MS = 5000;
 let retryTimer = null;
 
-function escapeRegex(value) {
+export function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
@@ -20,7 +21,7 @@ function asNonEmptyString(value) {
   return value.trim();
 }
 
-function buildPerformanceFilter(query = {}) {
+export function buildPerformanceFilter(query = {}) {
   const filter = {};
   const genre = asNonEmptyString(query.genre);
   const venue = asNonEmptyString(query.venue);
@@ -57,9 +58,11 @@ function buildPerformanceFilter(query = {}) {
   return filter;
 }
 
-function connectMongo() {
+export function connectMongo() {
   if (!MONGO_URI) {
-    console.error('MONGO_URI environment variable is not set; skipping MongoDB connection.');
+    console.error(
+      'MONGO_URI environment variable is not set; skipping MongoDB connection.',
+    );
     return Promise.resolve(false);
   }
 
@@ -85,7 +88,7 @@ function connectMongo() {
     });
 }
 
-// Flexible Performance Schema
+// Flexible Performance Schema (rich detail fields populated by crawler)
 const performanceSchema = new mongoose.Schema(
   {
     id: { type: String, unique: true, index: true },
@@ -98,16 +101,23 @@ const performanceSchema = new mongoose.Schema(
     posterUrl: String,
     genre: String,
     price: String,
+    cast: String,
+    runtime: String,
+    timeGuidance: String,
+    ageLimit: String,
     state: String,
+    district: String,
     source: String, // "KOPIS" or "CRAWLED"
     bookingLinks: [{ name: String, url: String }],
+    detailImages: [String],
     updatedAt: { type: Date, default: Date.now },
   },
   { strict: false },
 );
 
-const Performance =
-  mongoose.models.Performance || mongoose.model('Performance', performanceSchema);
+export const Performance =
+  mongoose.models.Performance ||
+  mongoose.model('Performance', performanceSchema);
 
 // Health check (sanitized: never exposes connection URI or internal error details)
 app.get('/api/health', (_req, res) => {
@@ -125,16 +135,11 @@ app.get('/api/performances', async (req, res) => {
   if (mongoose.connection.readyState !== 1) {
     return res.status(503).json({ error: 'Database unavailable' });
   }
-  try {
-    const filter = buildPerformanceFilter(req.query);
-    const performances = await Performance.find(filter)
-      .sort({ startDate: 1 })
-      .lean();
-    res.json(performances);
-  } catch (err) {
-    console.error('Error fetching performances:', err.message);
-    res.status(500).json({ error: 'Internal server error' });
-  }
+  const filter = buildPerformanceFilter(req.query);
+  const performances = await Performance.find(filter)
+    .sort({ startDate: 1 })
+    .lean();
+  res.json(performances);
 });
 
 // Single performance detail
@@ -142,26 +147,31 @@ app.get('/api/performances/:id', async (req, res) => {
   if (mongoose.connection.readyState !== 1) {
     return res.status(503).json({ error: 'Database unavailable' });
   }
-  try {
-    const perfId = asNonEmptyString(req.params.id);
-    if (!perfId) {
-      return res.status(400).json({ error: 'Invalid performance id' });
-    }
-    const perf = await Performance.findOne({
-      $or: [{ id: perfId }, { kopisId: perfId }],
-    }).lean();
-    if (!perf) {
-      return res.status(404).json({ error: 'Performance not found' });
-    }
-    res.json(perf);
-  } catch (err) {
-    console.error('Error fetching performance detail:', err.message);
-    res.status(500).json({ error: 'Internal server error' });
+  const perfId = asNonEmptyString(req.params.id);
+  if (!perfId) {
+    return res.status(400).json({ error: 'Invalid performance id' });
   }
+  const perf = await Performance.findOne({
+    $or: [{ id: perfId }, { kopisId: perfId }],
+  }).lean();
+  if (!perf) {
+    return res.status(404).json({ error: 'Performance not found' });
+  }
+  res.json(perf);
 });
 
-const PORT = process.env.PORT || 3000;
-if (require.main === module) {
+// Express 5 centralized error handler (also handles async route rejections)
+app.use((err, _req, res, _next) => {
+  console.error('Unhandled API error:', err?.message || err);
+  res.status(500).json({ error: 'Internal server error' });
+});
+
+const PORT = Number(process.env.PORT) || 3000;
+const isMainModule =
+  Boolean(process.argv[1]) &&
+  import.meta.url === pathToFileURL(process.argv[1]).href;
+
+if (isMainModule) {
   connectMongo();
   const server = app.listen(PORT, () => {
     console.log(`U-Art API Server running on port ${PORT}`);
@@ -180,11 +190,3 @@ if (require.main === module) {
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
 }
-
-module.exports = {
-  app,
-  Performance,
-  connectMongo,
-  escapeRegex,
-  buildPerformanceFilter,
-};

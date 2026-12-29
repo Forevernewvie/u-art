@@ -5,7 +5,6 @@ import 'package:intl/intl.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:u_art/data/models/performance.dart';
-import 'package:u_art/data/services/kopis_service.dart';
 import 'package:u_art/data/services/uart_api_service.dart';
 
 part 'performance_repository.g.dart';
@@ -14,11 +13,11 @@ const String _defaultApiBaseUrl = String.fromEnvironment(
   'UART_API_BASE_URL',
   defaultValue: 'https://u-art.onrender.com',
 );
-const String _kopisApiKey = String.fromEnvironment('KOPIS_API_KEY');
 
-const String _missingPriceLabel = '공연장/기획사 문의';
 const String _jungguOfficialUrl =
     'https://artscenter.junggu.ulsan.kr/01_Menu/01.do';
+const String _ucacOfficialUrl = 'https://ucac.ulsan.go.kr';
+const Duration _requestTimeout = Duration(seconds: 8);
 
 @riverpod
 UartApiService uartApiService(Ref ref) {
@@ -27,17 +26,12 @@ UartApiService uartApiService(Ref ref) {
 
 @riverpod
 PerformanceRepository performanceRepository(Ref ref) {
-  return PerformanceRepository(
-    ref.watch(uartApiServiceProvider),
-    kopisService: _kopisApiKey.isNotEmpty ? KopisService(_kopisApiKey) : null,
-  );
+  return PerformanceRepository(ref.watch(uartApiServiceProvider));
 }
 
 class PerformanceRepository {
   final UartApiService _service;
-  final KopisService? _kopisService;
 
-  static final DateFormat _compactDateFormat = DateFormat('yyyyMMdd');
   static final DateFormat _dotDateFormat = DateFormat('yyyy.MM.dd');
 
   static List<Performance>? _memoryCachedUpcoming;
@@ -45,8 +39,7 @@ class PerformanceRepository {
   static const Duration _cacheDuration = Duration(minutes: 30);
   static const String _storageCacheKey = 'cached_upcoming_performances_v1';
 
-  PerformanceRepository(this._service, {KopisService? kopisService})
-    : _kopisService = kopisService;
+  PerformanceRepository(this._service);
 
   static void clearCache() {
     _memoryCachedUpcoming = null;
@@ -69,7 +62,7 @@ class PerformanceRepository {
       if (diskList.isNotEmpty) {
         _memoryCachedUpcoming = diskList;
         _lastCacheTime = DateTime.now();
-        unawaited(_fetchAndCachePerformances());
+        unawaited(_revalidateInBackground());
         return diskList;
       }
     }
@@ -111,14 +104,29 @@ class PerformanceRepository {
     }
   }
 
+  Future<void> _revalidateInBackground() async {
+    try {
+      await _fetchAndCachePerformances();
+    } catch (e) {
+      // Keep stale cache intact on transient background failures
+      debugPrint('Background performance revalidation failed: $e');
+    }
+  }
+
   Future<List<Performance>> _fetchAndCachePerformances() async {
     final now = DateTime.now();
     final endDate = now.add(const Duration(days: 14));
     final enriched = await _fetchPerformances(startDate: now, endDate: endDate);
 
-    _memoryCachedUpcoming = enriched;
-    _lastCacheTime = DateTime.now();
-    await _writeDiskCache(enriched);
+    // Do not wipe a valid cache if the server unexpectedly returns empty
+    if (enriched.isNotEmpty) {
+      _memoryCachedUpcoming = enriched;
+      _lastCacheTime = DateTime.now();
+      await _writeDiskCache(enriched);
+    } else if (_memoryCachedUpcoming == null) {
+      _memoryCachedUpcoming = [];
+      _lastCacheTime = DateTime.now();
+    }
 
     return enriched;
   }
@@ -127,65 +135,16 @@ class PerformanceRepository {
     required DateTime startDate,
     required DateTime endDate,
   }) async {
-    final stdateCompact = _compactDateFormat.format(startDate);
-    final eddateCompact = _compactDateFormat.format(endDate);
     final stdateDot = _dotDateFormat.format(startDate);
     final eddateDot = _dotDateFormat.format(endDate);
 
-    List<Performance> combined = [];
+    final combined = await _service
+        .getPerformances(stdate: stdateDot, eddate: eddateDot)
+        .timeout(_requestTimeout);
 
-    try {
-      try {
-        combined = await _service
-            .getPerformances(stdate: stdateDot, eddate: eddateDot)
-            .timeout(const Duration(milliseconds: 1500));
-      } catch (_) {
-        final venueResults = await Future.wait([
-          _service
-              .getPerformances(
-                stdate: stdateDot,
-                eddate: eddateDot,
-                venue: '울산문화예술회관',
-              )
-              .timeout(const Duration(milliseconds: 1500)),
-          _service
-              .getPerformances(
-                stdate: stdateDot,
-                eddate: eddateDot,
-                venue: '중구문화의전당',
-              )
-              .timeout(const Duration(milliseconds: 1500)),
-        ]);
-        combined = [...venueResults[0], ...venueResults[1]];
-      }
-    } catch (e) {
-      debugPrint('Backend fetch failed, attempting KOPIS fallback: $e');
-      final kopis = _kopisService;
-      if (kopis != null) {
-        try {
-          final results = await Future.wait([
-            kopis.getPerformances(
-              stdate: stdateCompact,
-              eddate: eddateCompact,
-              shprfnmfct: '울산문화예술회관',
-            ),
-            kopis.getPerformances(
-              stdate: stdateCompact,
-              eddate: eddateCompact,
-              shprfnmfct: '중구문화의전당',
-            ),
-          ]);
-          combined = [...results[0], ...results[1]];
-        } catch (kopisError) {
-          debugPrint('KOPIS fallback failed: $kopisError');
-          combined = [];
-        }
-      }
-    }
-
-    final deduped = synthesizePerformances(combined);
-    deduped.sort((a, b) => a.startDate.compareTo(b.startDate));
-    return deduped;
+    final synthesized = synthesizePerformances(combined);
+    synthesized.sort((a, b) => a.startDate.compareTo(b.startDate));
+    return synthesized;
   }
 
   static List<Performance> synthesizePerformances(List<Performance> list) {
@@ -223,7 +182,7 @@ class PerformanceRepository {
         final kopisItem = isPNewKopis ? p : existing;
         final crawledItem = isPNewKopis ? existing : p;
 
-        final detailedVenue = crawledItem.venue.contains('(')
+        final bestVenue = crawledItem.venue.contains('(')
             ? crawledItem.venue
             : kopisItem.venue;
 
@@ -232,7 +191,7 @@ class PerformanceRepository {
           title: kopisItem.title,
           startDate: kopisItem.startDate,
           endDate: kopisItem.endDate,
-          venue: detailedVenue,
+          venue: bestVenue,
           posterUrl: kopisItem.posterUrl.isNotEmpty
               ? kopisItem.posterUrl
               : crawledItem.posterUrl,
@@ -247,7 +206,8 @@ class PerformanceRepository {
               : crawledItem.district,
         );
       } else {
-        synthesizedMap['${p.startDate}__$normTitle'] = p;
+        final key = '${p.startDate}__$normTitle';
+        synthesizedMap[key] = p;
       }
     }
 
@@ -255,25 +215,35 @@ class PerformanceRepository {
   }
 
   Future<PerformanceDetail> getPerformanceDetail(String id) async {
-    PerformanceDetail detail;
-    try {
-      detail = await _service
-          .getPerformanceDetail(id)
-          .timeout(const Duration(milliseconds: 1500));
-    } catch (e) {
-      final kopis = _kopisService;
-      if (kopis == null) rethrow;
-      debugPrint('Backend detail failed for $id, using KOPIS fallback: $e');
-      detail = await kopis.getPerformanceDetail(id);
-    }
-
-    if (id.startsWith('PF') &&
-        (detail.price == _missingPriceLabel || detail.bookingLinks.isEmpty)) {
-      detail = await _enrichFromKopis(detail);
-    }
+    final detail = await _service
+        .getPerformanceDetail(id)
+        .timeout(_requestTimeout);
 
     if (_isJungguVenue(detail.venue)) {
       return _normalizeJungguDetail(detail);
+    }
+
+    if (detail.bookingLinks.isEmpty && detail.venue.contains('울산문화예술회관')) {
+      return PerformanceDetail(
+        id: detail.id,
+        title: detail.title,
+        startDate: detail.startDate,
+        endDate: detail.endDate,
+        venue: detail.venue,
+        cast: detail.cast,
+        runtime: detail.runtime,
+        timeGuidance: detail.timeGuidance,
+        ageLimit: detail.ageLimit,
+        price: detail.price,
+        posterUrl: detail.posterUrl,
+        genre: detail.genre,
+        state: detail.state,
+        district: detail.district,
+        bookingLinks: const [
+          BookingLink(name: '울산문화예술회관 공식 예매', url: _ucacOfficialUrl),
+        ],
+        detailImages: detail.detailImages,
+      );
     }
 
     return detail;
@@ -283,57 +253,6 @@ class PerformanceRepository {
     return venue.contains('중구') ||
         venue.contains('함월홀') ||
         venue.contains('달빛마루');
-  }
-
-  Future<PerformanceDetail> _enrichFromKopis(PerformanceDetail detail) async {
-    final kopis = _kopisService;
-    if (kopis == null) return detail;
-
-    try {
-      final kopisDetail = await kopis.getPerformanceDetail(detail.id);
-      final enrichedPrice =
-          (kopisDetail.price.isNotEmpty &&
-              kopisDetail.price != _missingPriceLabel)
-          ? kopisDetail.price
-          : detail.price;
-      final enrichedLinks = detail.bookingLinks.isNotEmpty
-          ? detail.bookingLinks
-          : kopisDetail.bookingLinks;
-
-      return PerformanceDetail(
-        id: detail.id,
-        title: detail.title,
-        startDate: detail.startDate,
-        endDate: detail.endDate,
-        venue: detail.venue.isNotEmpty ? detail.venue : kopisDetail.venue,
-        cast: detail.cast.isNotEmpty && detail.cast != '출연진 정보 없음'
-            ? detail.cast
-            : kopisDetail.cast,
-        runtime: detail.runtime.isNotEmpty
-            ? detail.runtime
-            : kopisDetail.runtime,
-        timeGuidance: detail.timeGuidance.isNotEmpty
-            ? detail.timeGuidance
-            : kopisDetail.timeGuidance,
-        ageLimit: detail.ageLimit.isNotEmpty
-            ? detail.ageLimit
-            : kopisDetail.ageLimit,
-        price: enrichedPrice,
-        posterUrl: detail.posterUrl.isNotEmpty
-            ? detail.posterUrl
-            : kopisDetail.posterUrl,
-        genre: detail.genre.isNotEmpty ? detail.genre : kopisDetail.genre,
-        state: detail.state,
-        district: detail.district,
-        bookingLinks: enrichedLinks,
-        detailImages: detail.detailImages.isNotEmpty
-            ? detail.detailImages
-            : kopisDetail.detailImages,
-      );
-    } catch (e) {
-      debugPrint('Failed to enrich detail ${detail.id} from KOPIS: $e');
-      return detail;
-    }
   }
 
   PerformanceDetail _normalizeJungguDetail(PerformanceDetail detail) {

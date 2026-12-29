@@ -1,4 +1,4 @@
-name: U-Art Release Build & CD
+name: Build Release APK
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  build_android:
+  build-android:
     name: Build Android APK
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -33,20 +33,16 @@ jobs:
 
       - name: Build Release APK
         env:
-          KOPIS_API_KEY: ${{ secrets.KOPIS_API_KEY }}
           UART_API_BASE_URL: ${{ vars.UART_API_BASE_URL }}
         run: |
-          ARGS=()
-          if [ -n "$KOPIS_API_KEY" ]; then
-            ARGS+=("--dart-define=KOPIS_API_KEY=$KOPIS_API_KEY")
-          fi
           if [ -n "$UART_API_BASE_URL" ]; then
-            ARGS+=("--dart-define=UART_API_BASE_URL=$UART_API_BASE_URL")
+            flutter build apk --release --dart-define=UART_API_BASE_URL="$UART_API_BASE_URL"
+          else
+            flutter build apk --release
           fi
-          flutter build apk --release "${ARGS[@]}"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: release-apk
+          name: u-art-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk

@@ -24,13 +24,7 @@ class BookmarkNotifier extends _$BookmarkNotifier {
       try {
         final performanceRepo = ref.read(performanceRepositoryProvider);
         final detail = await performanceRepo.getPerformanceDetail(id);
-
         await notiService.scheduleD1Notification(detail);
-
-        // Schedule Ticket Open Alert (simulated 5 seconds after bookmarking for Demo)
-        if (detail.state.contains('예정')) {
-          await notiService.scheduleTicketOpenNotification(detail);
-        }
       } catch (e) {
         debugPrint('Failed to schedule bookmark notification for $id: $e');
       }

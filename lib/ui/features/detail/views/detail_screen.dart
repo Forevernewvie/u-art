@@ -507,8 +507,10 @@ class DetailScreen extends ConsumerWidget {
     String end,
   ) {
     try {
-      final startDate = DateTime.parse(start.replaceAll('.', ''));
-      final endDate = DateTime.parse(end.replaceAll('.', ''));
+      final normalizedStart = start.trim().replaceAll('.', '-');
+      final normalizedEnd = end.trim().replaceAll('.', '-');
+      final startDate = DateTime.parse(normalizedStart);
+      final endDate = DateTime.parse(normalizedEnd);
 
       final event = Event(
         title: title,

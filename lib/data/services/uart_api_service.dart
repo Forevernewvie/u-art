@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
-import '../models/performance.dart';
+import 'package:u_art/data/models/performance.dart';
 
 class UartApiService {
   final String baseUrl;
@@ -10,22 +10,26 @@ class UartApiService {
     : _client = client ?? http.Client();
 
   Future<List<Performance>> getPerformances({
-    required String stdate,
-    required String eddate,
-    String? venue,
     String? genre,
+    String? venue,
+    String? q,
+    String? stdate,
+    String? eddate,
+    String? district,
   }) async {
-    final queryParams = <String, String>{'stdate': stdate, 'eddate': eddate};
-    if (venue != null && venue.isNotEmpty) {
-      queryParams['venue'] = venue;
-    }
-    if (genre != null && genre.isNotEmpty) {
-      queryParams['genre'] = genre;
+    final queryParams = <String, String>{};
+    if (genre != null && genre.isNotEmpty) queryParams['genre'] = genre;
+    if (venue != null && venue.isNotEmpty) queryParams['venue'] = venue;
+    if (q != null && q.isNotEmpty) queryParams['q'] = q;
+    if (stdate != null && stdate.isNotEmpty) queryParams['stdate'] = stdate;
+    if (eddate != null && eddate.isNotEmpty) queryParams['eddate'] = eddate;
+    if (district != null && district.isNotEmpty) {
+      queryParams['district'] = district;
     }
 
     final uri = Uri.parse(
       '$baseUrl/api/performances',
-    ).replace(queryParameters: queryParams);
+    ).replace(queryParameters: queryParams.isEmpty ? null : queryParams);
 
     final response = await _client.get(uri);
 
@@ -43,7 +47,9 @@ class UartApiService {
   }
 
   Future<PerformanceDetail> getPerformanceDetail(String id) async {
-    final uri = Uri.parse('$baseUrl/api/performances/$id');
+    final uri = Uri.parse(
+      '$baseUrl/api/performances/${Uri.encodeComponent(id)}',
+    );
     final response = await _client.get(uri);
 
     if (response.statusCode == 200) {

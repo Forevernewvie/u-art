@@ -8,10 +8,12 @@ from pymongo import MongoClient
 sys.path.insert(0, os.path.dirname(__file__))
 
 from crawlers.base_crawler import (
+    DETAIL_TEXT_FIELDS,
     canonical_date,
     canonical_title,
     is_same_performance,
     merge_booking_links,
+    normalize_media_url,
 )
 
 
@@ -68,7 +70,7 @@ def run_deduplication(dry_run: bool = False, uri: str | None = None):
 
             clusters.append(cluster)
 
-        # 3. Process clusters
+        # 3. Process duplicate clusters
         duplicate_groups = [c for c in clusters if len(c) > 1]
         print(
             f"[*] Found {len(duplicate_groups)} duplicate clusters across {total_before} documents."
@@ -77,7 +79,6 @@ def run_deduplication(dry_run: bool = False, uri: str | None = None):
         removed_ids = []
 
         for group in duplicate_groups:
-            # Prefer KOPIS source as master baseline
             kopis_docs = [d for d in group if d.get("source") == "KOPIS"]
             if kopis_docs:
                 master = kopis_docs[0]
@@ -92,11 +93,7 @@ def run_deduplication(dry_run: bool = False, uri: str | None = None):
                     other.get("bookingLinks", []), master_links
                 )
 
-            is_sold = any(
-                d.get("isSoldOut", False) or d.get("state") == "매진" for d in group
-            )
-
-            update_fields = {
+            update_fields: dict = {
                 "bookingLinks": master_links,
                 "startDate": canonical_date(master.get("startDate", "")),
                 "normTitle": canonical_title(master.get("title", "")),
@@ -105,23 +102,34 @@ def run_deduplication(dry_run: bool = False, uri: str | None = None):
             if master.get("endDate"):
                 update_fields["endDate"] = canonical_date(master.get("endDate", ""))
 
-            if is_sold:
-                update_fields["state"] = "매진"
-                update_fields["isSoldOut"] = True
-            else:
-                update_fields["isSoldOut"] = False
-                if master.get("state") == "매진":
-                    update_fields["state"] = "공연예정"
+            for field in DETAIL_TEXT_FIELDS:
+                if not master.get(field):
+                    for other in others:
+                        if other.get(field):
+                            value = other.get(field)
+                            update_fields[field] = (
+                                normalize_media_url(value)
+                                if field == "posterUrl"
+                                else value
+                            )
+                            break
 
-            if not master.get("price") or master.get("price") == "무료":
+            if not master.get("detailImages"):
                 for other in others:
-                    if other.get("price") and other.get("price") != "무료":
-                        update_fields["price"] = other.get("price")
+                    if other.get("detailImages"):
+                        update_fields["detailImages"] = [
+                            normalize_media_url(u)
+                            for u in other.get("detailImages", [])
+                            if u
+                        ]
                         break
 
-            if "(" not in master.get("venue", ""):
+            if master.get("posterUrl"):
+                update_fields["posterUrl"] = normalize_media_url(master["posterUrl"])
+
+            if "(" not in (master.get("venue") or ""):
                 for other in others:
-                    if "(" in other.get("venue", ""):
+                    if "(" in (other.get("venue") or ""):
                         update_fields["venue"] = other.get("venue")
                         break
 
@@ -135,13 +143,26 @@ def run_deduplication(dry_run: bool = False, uri: str | None = None):
                 removed_ids.append(other["_id"])
 
             if not dry_run:
-                performances.update_one({"_id": master["_id"]}, {"$set": update_fields})
+                performances.update_one(
+                    {"_id": master["_id"]},
+                    {"$set": update_fields, "$unset": {"isSoldOut": ""}},
+                )
 
-        if not dry_run and removed_ids:
-            delete_result = performances.delete_many({"_id": {"$in": removed_ids}})
-            print(
-                f"[+] Successfully deleted {delete_result.deleted_count} duplicate documents."
+        if not dry_run:
+            if removed_ids:
+                delete_result = performances.delete_many({"_id": {"$in": removed_ids}})
+                print(
+                    f"[+] Successfully deleted {delete_result.deleted_count} duplicate documents."
+                )
+            # Clean legacy isSoldOut field across all remaining documents
+            unset_result = performances.update_many(
+                {"isSoldOut": {"$exists": True}},
+                {"$unset": {"isSoldOut": ""}},
             )
+            if unset_result.modified_count:
+                print(
+                    f"[+] Removed deprecated 'isSoldOut' from {unset_result.modified_count} documents."
+                )
 
         total_after = total_before - len(removed_ids) if not dry_run else total_before
         print("\n" + "=" * 50)

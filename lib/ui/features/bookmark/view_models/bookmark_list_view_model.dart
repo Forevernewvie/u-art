@@ -11,6 +11,7 @@ part 'bookmark_list_view_model.g.dart';
 @riverpod
 class BookmarkListViewModel extends _$BookmarkListViewModel {
   static final DateFormat _dotDateFormat = DateFormat('yyyy.MM.dd');
+  static final RegExp _canonicalDatePattern = RegExp(r'^\d{4}\.\d{2}\.\d{2}$');
 
   @override
   Future<List<PerformanceDetail>> build() async {
@@ -27,7 +28,8 @@ class BookmarkListViewModel extends _$BookmarkListViewModel {
     final fetched = await Future.wait(
       bookmarks.map((id) async {
         try {
-          return await repo.getPerformanceDetail(id);
+          final detail = await repo.getPerformanceDetail(id);
+          return (bookmarkId: id, detail: detail);
         } catch (e) {
           debugPrint('Failed to fetch bookmarked performance $id: $e');
           return null;
@@ -38,12 +40,14 @@ class BookmarkListViewModel extends _$BookmarkListViewModel {
     final details = <PerformanceDetail>[];
     final expiredIds = <String>[];
 
-    for (final detail in fetched) {
-      if (detail == null) continue;
-      if (detail.endDate.compareTo(nowStr) < 0) {
-        expiredIds.add(detail.id);
+    for (final entry in fetched) {
+      if (entry == null) continue;
+      final normalizedEnd = entry.detail.endDate.trim().replaceAll('-', '.');
+      if (_canonicalDatePattern.hasMatch(normalizedEnd) &&
+          normalizedEnd.compareTo(nowStr) < 0) {
+        expiredIds.add(entry.bookmarkId);
       } else {
-        details.add(detail);
+        details.add(entry.detail);
       }
     }
 
