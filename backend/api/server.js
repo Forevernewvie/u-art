@@ -1,125 +1,192 @@
-const express = require('express');
-const mongoose = require('mongoose');
-const cors = require('cors');
+import { pathToFileURL } from 'node:url';
+import express from 'express';
+import mongoose from 'mongoose';
+import cors from 'cors';
 
-const app = express();
+export const app = express();
+app.disable('x-powered-by');
 app.use(cors());
 app.use(express.json());
 
-const MONGO_URI = process.env.MONGO_URI || 'mongodb://root:examplepassword@localhost:27017/uart?authSource=admin';
+const MONGO_URI = process.env.MONGO_URI || '';
+const RETRY_DELAY_MS = 5000;
+let retryTimer = null;
 
-let lastMongoError = null;
+export function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
-function connectMongo() {
+function asNonEmptyString(value) {
+  if (typeof value !== 'string') return '';
+  return value.trim();
+}
+
+export function buildPerformanceFilter(query = {}) {
+  const filter = {};
+  const genre = asNonEmptyString(query.genre);
+  const venue = asNonEmptyString(query.venue);
+  const district = asNonEmptyString(query.district);
+  const q = asNonEmptyString(query.q);
+  const stdate = asNonEmptyString(query.stdate);
+  const eddate = asNonEmptyString(query.eddate);
+
+  if (genre && genre !== '전체') {
+    filter.genre = { $regex: escapeRegex(genre), $options: 'i' };
+  }
+
+  if (venue) {
+    filter.venue = { $regex: escapeRegex(venue), $options: 'i' };
+  }
+
+  if (district && district !== '전체') {
+    filter.district = { $regex: escapeRegex(district), $options: 'i' };
+  }
+
+  if (q) {
+    const escapedQuery = escapeRegex(q);
+    filter.$or = [
+      { title: { $regex: escapedQuery, $options: 'i' } },
+      { venue: { $regex: escapedQuery, $options: 'i' } },
+    ];
+  }
+
+  if (stdate && eddate) {
+    filter.endDate = { $gte: stdate };
+    filter.startDate = { $lte: eddate };
+  }
+
+  return filter;
+}
+
+export function connectMongo() {
+  if (!MONGO_URI) {
+    console.error(
+      'MONGO_URI environment variable is not set; skipping MongoDB connection.',
+    );
+    return Promise.resolve(false);
+  }
+
   console.log('Connecting to MongoDB...');
-  mongoose.connect(MONGO_URI, { 
-    useNewUrlParser: true, 
-    useUnifiedTopology: true,
-    serverSelectionTimeoutMS: 10000,
-  })
-    .then(() => {
-      lastMongoError = null;
-      console.log('MongoDB Connected successfully');
+  return mongoose
+    .connect(MONGO_URI, {
+      serverSelectionTimeoutMS: 10000,
     })
-    .catch(err => {
-      lastMongoError = err.message;
+    .then(() => {
+      console.log('MongoDB connected successfully.');
+      return true;
+    })
+    .catch((err) => {
       console.error('MongoDB connection error:', err.message);
-      // Auto retry after 5 seconds
-      setTimeout(connectMongo, 5000);
+      if (!retryTimer) {
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          connectMongo();
+        }, RETRY_DELAY_MS);
+        retryTimer.unref?.();
+      }
+      return false;
     });
 }
-connectMongo();
 
-// Flexible Performance Schema
-const performanceSchema = new mongoose.Schema({
-  id: { type: String, unique: true, index: true },
-  kopisId: { type: String, sparse: true, index: true },
-  title: { type: String, required: true, index: true },
-  normTitle: { type: String, index: true },
-  startDate: { type: String, index: true },
-  endDate: { type: String, index: true },
-  venue: { type: String, index: true },
-  posterUrl: String,
-  genre: String,
-  price: String,
-  state: String,
-  isSoldOut: { type: Boolean, default: false },
-  source: String, // "KOPIS" or "CRAWLED"
-  bookingLinks: [{ name: String, url: String }],
-  updatedAt: { type: Date, default: Date.now }
-}, { strict: false });
+// Flexible Performance Schema (rich detail fields populated by crawler)
+const performanceSchema = new mongoose.Schema(
+  {
+    id: { type: String, unique: true, index: true },
+    kopisId: { type: String, sparse: true, index: true },
+    title: { type: String, required: true, index: true },
+    normTitle: { type: String, index: true },
+    startDate: { type: String, index: true },
+    endDate: { type: String, index: true },
+    venue: { type: String, index: true },
+    posterUrl: String,
+    genre: String,
+    price: String,
+    cast: String,
+    runtime: String,
+    timeGuidance: String,
+    ageLimit: String,
+    state: String,
+    district: String,
+    source: String, // "KOPIS" or "CRAWLED"
+    bookingLinks: [{ name: String, url: String }],
+    detailImages: [String],
+    updatedAt: { type: Date, default: Date.now },
+  },
+  { strict: false },
+);
 
-const Performance = mongoose.model('Performance', performanceSchema);
+export const Performance =
+  mongoose.models.Performance ||
+  mongoose.model('Performance', performanceSchema);
 
-// Health check with DB status
-app.get('/api/health', (req, res) => {
+// Health check (sanitized: never exposes connection URI or internal error details)
+app.get('/api/health', (_req, res) => {
   const states = ['disconnected', 'connected', 'connecting', 'disconnecting'];
-  const maskedUri = MONGO_URI.replace(/:([^:@]{3,})@/, ':***@');
-  res.json({ 
-    status: 'OK', 
+  res.json({
+    status: 'OK',
     timestamp: new Date().toISOString(),
     mongo: states[mongoose.connection.readyState] || 'unknown',
-    hasMongoUri: !!process.env.MONGO_URI,
-    mongoError: lastMongoError,
-    uriPreview: maskedUri.substring(0, 30) + '...'
+    configured: Boolean(MONGO_URI),
   });
 });
 
-// API Endpoint to get all performances with optional filtering
+// List performances with optional safe filtering
 app.get('/api/performances', async (req, res) => {
-  try {
-    const { genre, venue, q, stdate, eddate, district } = req.query;
-    const filter = {};
-
-    if (genre && genre !== '전체') {
-      filter.genre = { $regex: genre, $options: 'i' };
-    }
-
-    if (venue) {
-      filter.venue = { $regex: venue, $options: 'i' };
-    }
-    
-    if (district && district !== '전체') {
-      filter.district = { $regex: district, $options: 'i' };
-    }
-
-    if (q) {
-      filter.$or = [
-        { title: { $regex: q, $options: 'i' } },
-        { venue: { $regex: q, $options: 'i' } }
-      ];
-    }
-
-    if (stdate && eddate) {
-      filter.endDate = { $gte: stdate };
-      filter.startDate = { $lte: eddate };
-    }
-
-    const performances = await Performance.find(filter).sort({ startDate: 1 });
-    res.json(performances);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
+  if (mongoose.connection.readyState !== 1) {
+    return res.status(503).json({ error: 'Database unavailable' });
   }
+  const filter = buildPerformanceFilter(req.query);
+  const performances = await Performance.find(filter)
+    .sort({ startDate: 1 })
+    .lean();
+  res.json(performances);
 });
 
-// API Endpoint for single performance detail
+// Single performance detail
 app.get('/api/performances/:id', async (req, res) => {
-  try {
-    const perf = await Performance.findOne({ 
-      $or: [{ id: req.params.id }, { kopisId: req.params.id }] 
-    });
-    if (!perf) {
-      return res.status(404).json({ error: 'Performance not found' });
-    }
-    res.json(perf);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
+  if (mongoose.connection.readyState !== 1) {
+    return res.status(503).json({ error: 'Database unavailable' });
   }
+  const perfId = asNonEmptyString(req.params.id);
+  if (!perfId) {
+    return res.status(400).json({ error: 'Invalid performance id' });
+  }
+  const perf = await Performance.findOne({
+    $or: [{ id: perfId }, { kopisId: perfId }],
+  }).lean();
+  if (!perf) {
+    return res.status(404).json({ error: 'Performance not found' });
+  }
+  res.json(perf);
 });
 
-const PORT = process.env.PORT || 3000;
-if (require.main === module) {
-  app.listen(PORT, () => console.log(`U-Art API Server running on port ${PORT}`));
-}
+// Express 5 centralized error handler (also handles async route rejections)
+app.use((err, _req, res, _next) => {
+  console.error('Unhandled API error:', err?.message || err);
+  res.status(500).json({ error: 'Internal server error' });
+});
 
-module.exports = { app, Performance };
+const PORT = Number(process.env.PORT) || 3000;
+const isMainModule =
+  Boolean(process.argv[1]) &&
+  import.meta.url === pathToFileURL(process.argv[1]).href;
+
+if (isMainModule) {
+  connectMongo();
+  const server = app.listen(PORT, () => {
+    console.log(`U-Art API Server running on port ${PORT}`);
+  });
+
+  const shutdown = () => {
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    server.close(async () => {
+      await mongoose.disconnect().catch(() => {});
+      process.exit(0);
+    });
+  };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
+}

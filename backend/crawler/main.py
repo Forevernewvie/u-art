@@ -1,33 +1,42 @@
+import html
 import os
-import time
-import schedule
 import smtplib
-from email.mime.text import MIMEText
+import time
+from datetime import datetime, timezone
 from email.mime.multipart import MIMEMultipart
-from datetime import datetime
+from email.mime.text import MIMEText
+import schedule
 
-from crawlers.kopis_crawler import KopisCrawler
 from crawlers.junggu_crawler import JungGuCrawler
+from crawlers.kopis_crawler import KopisCrawler
 from crawlers.ucac_crawler import UcacCrawler
+
 
 def get_crawlers():
     return [
         KopisCrawler(),
         JungGuCrawler(),
-        UcacCrawler()
+        UcacCrawler(),
     ]
 
-SMTP_USER = os.getenv("SMTP_USER", "dlfjs351@gmail.com")
-SMTP_PASS = os.getenv("SMTP_PASS", "#gksrnrwpwl3A")
-REPORT_EMAIL = os.getenv("REPORT_EMAIL", "dlfjs351@gmail.com")
 
-def send_email_report(success_count, fail_count, new_count, logs):
+def send_email_report(success_count: int, fail_count: int, new_count: int, logs: str):
+    smtp_user = os.getenv("SMTP_USER", "").strip()
+    smtp_pass = os.getenv("SMTP_PASS", "").strip()
+    report_email = os.getenv("REPORT_EMAIL", "").strip()
+
+    if not (smtp_user and smtp_pass and report_email):
+        print("SMTP credentials not configured; skipping email report.")
+        return
+
     try:
         msg = MIMEMultipart()
-        msg['From'] = SMTP_USER
-        msg['To'] = REPORT_EMAIL
-        msg['Subject'] = f"[U-Art] 크롤러 정기 보고서 ({datetime.now().strftime('%Y-%m-%d %H:%M')})"
-        
+        msg["From"] = smtp_user
+        msg["To"] = report_email
+        timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        msg["Subject"] = f"[U-Art] 크롤러 정기 보고서 ({timestamp})"
+
+        escaped_logs = html.escape(logs)
         body = f"""
         <h2>U-Art 공연 데이터 크롤링 결과</h2>
         <ul>
@@ -37,42 +46,38 @@ def send_email_report(success_count, fail_count, new_count, logs):
         </ul>
         <hr>
         <h3>상세 로그</h3>
-        <pre>{logs}</pre>
+        <pre>{escaped_logs}</pre>
         """
-        msg.attach(MIMEText(body, 'html'))
-        
-        server = smtplib.SMTP('smtp.gmail.com', 587)
-        server.starttls()
-        server.login(SMTP_USER, SMTP_PASS)
-        server.send_message(msg)
-        server.quit()
+        msg.attach(MIMEText(body, "html"))
+
+        with smtplib.SMTP("smtp.gmail.com", 587, timeout=15) as server:
+            server.starttls()
+            server.login(smtp_user, smtp_pass)
+            server.send_message(msg)
         print("Email report sent successfully.")
     except Exception as e:
         print(f"Failed to send email report: {e}")
 
+
 def full_sync_job():
-    print(f"Starting full sync job at {datetime.now()}")
+    print(f"Starting full sync job at {datetime.now(timezone.utc).isoformat()}")
     total_success = total_fail = total_new = 0
     logs = ""
-    
-    crawlers = get_crawlers()
-    
-    for crawler in crawlers:
+
+    for crawler in get_crawlers():
         s, f, n, log = crawler.run()
         total_success += s
         total_fail += f
         total_new += n
         logs += log
-            
+
     send_email_report(total_success, total_fail, total_new, logs)
     print("Full sync job completed.")
 
+
 if __name__ == "__main__":
-    import urllib3
-    urllib3.disable_warnings()
     print("Crawler started. Running initial sync...")
     full_sync_job()
-    # 4 times a day = every 6 hours
     schedule.every(6).hours.do(full_sync_job)
     while True:
         schedule.run_pending()

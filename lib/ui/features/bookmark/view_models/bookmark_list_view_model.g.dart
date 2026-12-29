@@ -35,7 +35,7 @@ final class BookmarkListViewModelProvider
 }
 
 String _$bookmarkListViewModelHash() =>
-    r'43688d5569edd3bb79008a29d258611014a1f3c5';
+    r'004b6a8146da2f878d18df18e1469038f169e51c';
 
 abstract class _$BookmarkListViewModel
     extends $AsyncNotifier<List<PerformanceDetail>> {

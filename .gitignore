@@ -2,6 +2,7 @@
 *.class
 *.log
 *.pyc
+.pytest_cache/
 *.swp
 .DS_Store
 .atom/
@@ -47,6 +48,7 @@ app.*.map.json
 # Security / Secrets
 .env
 .env.*
+!.env.example
 *.pem
 *.key
 *.keystore

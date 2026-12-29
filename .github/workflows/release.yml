@@ -1,4 +1,4 @@
-name: U-Art Release Build & CD
+name: Build Release APK
 
 on:
   push:
@@ -7,34 +7,42 @@ on:
   workflow_dispatch:
 
 jobs:
-  build_android:
+  build-android:
     name: Build Android APK
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    
+
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
-        
+
       - name: Set up Java
-        uses: actions/setup-java@v3
+        uses: actions/setup-java@v4
         with:
           distribution: 'zulu'
           java-version: '17'
-      
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
-          
+          cache: true
+
       - name: Install Dependencies
         run: flutter pub get
-        
+
       - name: Build Release APK
-        run: flutter build apk --release
-        
+        env:
+          UART_API_BASE_URL: ${{ vars.UART_API_BASE_URL }}
+        run: |
+          if [ -n "$UART_API_BASE_URL" ]; then
+            flutter build apk --release --dart-define=UART_API_BASE_URL="$UART_API_BASE_URL"
+          else
+            flutter build apk --release
+          fi
+
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: release-apk
+          name: u-art-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk

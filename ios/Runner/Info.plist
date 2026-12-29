@@ -75,5 +75,14 @@
 			<key>NSAllowsLocalNetworking</key>
 			<true/>
 		</dict>
+		<key>NSCalendarsUsageDescription</key>
+		<string>공연 일정을 사용자의 캘린더에 등록하기 위해 캘린더 접근 권한이 필요합니다.</string>
+		<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
+		<string>공연 일정을 사용자의 캘린더에 등록하기 위해 캘린더 쓰기 권한이 필요합니다.</string>
+		<key>LSApplicationQueriesSchemes</key>
+		<array>
+			<string>https</string>
+			<string>http</string>
+		</array>
 	</dict>
 </plist>

@@ -2,36 +2,39 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mockito/annotations.dart';
 import 'package:mockito/mockito.dart';
 import 'package:riverpod/riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:u_art/data/models/performance.dart';
 import 'package:u_art/data/repositories/bookmark_repository.dart';
 import 'package:u_art/data/repositories/performance_repository.dart';
-import 'package:u_art/data/services/kopis_service.dart';
 import 'package:u_art/data/services/notification_service.dart';
 import 'package:u_art/data/services/uart_api_service.dart';
-import 'package:u_art/ui/features/home/view_models/home_view_model.dart';
-import 'package:u_art/ui/features/bookmark/view_models/bookmark_view_model.dart';
 import 'package:u_art/ui/features/bookmark/view_models/bookmark_list_view_model.dart';
-import 'package:u_art/ui/features/search/view_models/search_view_model.dart';
+import 'package:u_art/ui/features/bookmark/view_models/bookmark_view_model.dart';
 import 'package:u_art/ui/features/detail/view_models/detail_view_model.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:u_art/ui/features/home/view_models/home_view_model.dart';
+import 'package:u_art/ui/features/search/view_models/search_view_model.dart';
 
 import 'view_models_test.mocks.dart';
 
 class MockNotificationService extends NotificationService {
+  int scheduleD1Count = 0;
+  int cancelCount = 0;
+
   @override
   Future<void> initialize() async {}
 
   @override
-  Future<void> cancelNotification(String id) async {}
+  Future<void> cancelNotification(String id) async {
+    cancelCount++;
+  }
 
   @override
-  Future<void> scheduleD1Notification(PerformanceDetail detail) async {}
-
-  @override
-  Future<void> scheduleTicketOpenNotification(PerformanceDetail detail) async {}
+  Future<void> scheduleD1Notification(PerformanceDetail detail) async {
+    scheduleD1Count++;
+  }
 }
 
-@GenerateMocks([KopisService, UartApiService])
+@GenerateMocks([UartApiService])
 void main() {
   group('ViewModels', () {
     late MockUartApiService mockService;
@@ -76,15 +79,15 @@ void main() {
       expect(refreshedState, isEmpty);
     });
 
-    test('BookmarkNotifier toggles bookmark', () async {
+    test('BookmarkNotifier toggles bookmark and schedules only D-1', () async {
       final notifier = container.read(bookmarkProvider.notifier);
       expect(container.read(bookmarkProvider), ['1']);
 
       final detail2 = PerformanceDetail(
         id: '2',
         title: 'T2',
-        startDate: '2026.01.01',
-        endDate: '2026.12.31',
+        startDate: '2099.01.01',
+        endDate: '2099.12.31',
         venue: 'V',
         cast: 'C',
         runtime: 'R',
@@ -104,41 +107,107 @@ void main() {
 
       await notifier.toggleBookmark('2');
       expect(container.read(bookmarkProvider), ['1', '2']);
+      expect(mockNotiService.scheduleD1Count, 1);
 
       await notifier.toggleBookmark('1');
       expect(container.read(bookmarkProvider), ['2']);
+      expect(mockNotiService.cancelCount, 1);
     });
 
-    test('BookmarkListViewModel fetches details and removes expired', () async {
-      // Mock past end date for ID 1
-      final expiredDetail = PerformanceDetail(
-        id: '1',
-        title: 'T',
-        startDate: '2020.01.01',
-        endDate: '2020.01.01',
-        venue: 'V',
-        cast: 'C',
-        runtime: 'R',
-        timeGuidance: 'TG',
-        ageLimit: 'A',
-        price: 'P',
-        posterUrl: 'P',
-        genre: 'G',
-        state: 'S',
-        district: '전체',
-        bookingLinks: [],
-        detailImages: [],
-      );
-      when(
-        mockService.getPerformanceDetail('1'),
-      ).thenAnswer((_) async => expiredDetail);
+    test(
+      'BookmarkListViewModel removes expired bookmark using original bookmark key',
+      () async {
+        // Simulates bookmarking an alias key whose canonical detail.id differs
+        final expiredDetail = PerformanceDetail(
+          id: 'canonical_999',
+          title: 'T',
+          startDate: '2020.01.01',
+          endDate: '2020.01.01',
+          venue: 'V',
+          cast: 'C',
+          runtime: 'R',
+          timeGuidance: 'TG',
+          ageLimit: 'A',
+          price: 'P',
+          posterUrl: 'P',
+          genre: 'G',
+          state: '공연완료',
+          district: '전체',
+          bookingLinks: [],
+          detailImages: [],
+        );
+        when(
+          mockService.getPerformanceDetail('1'),
+        ).thenAnswer((_) async => expiredDetail);
 
-      final state = await container.read(bookmarkListViewModelProvider.future);
-      expect(state, isEmpty);
+        final state = await container.read(
+          bookmarkListViewModelProvider.future,
+        );
+        expect(state, isEmpty);
 
-      await Future.delayed(Duration.zero);
-      expect(container.read(bookmarkProvider), isEmpty);
-    });
+        await Future.delayed(Duration.zero);
+        expect(container.read(bookmarkProvider), isEmpty);
+        expect(bookmarkRepo.getBookmarks(), isEmpty);
+      },
+    );
+
+    test(
+      'BookmarkListViewModel keeps bookmarks with empty, malformed, or hyphenated future endDate',
+      () async {
+        final emptyEnd = PerformanceDetail(
+          id: '1',
+          title: '빈 종료일 공연',
+          startDate: '2099.01.01',
+          endDate: '',
+          venue: 'V',
+          cast: 'C',
+          runtime: 'R',
+          timeGuidance: 'TG',
+          ageLimit: 'A',
+          price: 'P',
+          posterUrl: 'P',
+          genre: 'G',
+          state: '공연예정',
+          district: '전체',
+          bookingLinks: [],
+          detailImages: [],
+        );
+        final hyphenFuture = PerformanceDetail(
+          id: '2',
+          title: '하이픈 미래 공연',
+          startDate: '2099-05-01',
+          endDate: '2099-05-02',
+          venue: 'V',
+          cast: 'C',
+          runtime: 'R',
+          timeGuidance: 'TG',
+          ageLimit: 'A',
+          price: 'P',
+          posterUrl: 'P',
+          genre: 'G',
+          state: '공연예정',
+          district: '전체',
+          bookingLinks: [],
+          detailImages: [],
+        );
+
+        when(
+          mockService.getPerformanceDetail('1'),
+        ).thenAnswer((_) async => emptyEnd);
+        when(
+          mockService.getPerformanceDetail('2'),
+        ).thenAnswer((_) async => hyphenFuture);
+        await container.read(bookmarkProvider.notifier).toggleBookmark('2');
+
+        final state = await container.read(
+          bookmarkListViewModelProvider.future,
+        );
+        expect(state.length, 2);
+
+        await Future.delayed(Duration.zero);
+        expect(container.read(bookmarkProvider), ['1', '2']);
+      },
+    );
 
     test('BookmarkListViewModel returns valid details', () async {
       final validDetail = PerformanceDetail(
@@ -204,30 +273,24 @@ void main() {
           ),
         ).thenAnswer((_) async => [p1, p2]);
 
-        // Wait for initial build to complete
         await container.read(searchViewModelProvider.future);
-
         final notifier = container.read(searchViewModelProvider.notifier);
 
-        // Search by title
         await notifier.search('Musical', '전체');
         var state = container.read(searchViewModelProvider).value!;
         expect(state.length, 1);
         expect(state.first.id, '1');
 
-        // Search by venue name
         await notifier.search('중구', '전체');
         state = container.read(searchViewModelProvider).value!;
         expect(state.length, 1);
         expect(state.first.id, '2');
 
-        // Search by genre
         await notifier.search('', '연극');
         state = container.read(searchViewModelProvider).value!;
         expect(state.length, 1);
         expect(state.first.id, '2');
 
-        // Refresh
         await notifier.refresh();
         state = container.read(searchViewModelProvider).value!;
         expect(state.length, 2);
@@ -237,17 +300,18 @@ void main() {
     test('SearchViewModel calculates date correctly', () {
       final notifier = container.read(searchViewModelProvider.notifier);
 
-      // Jan-Oct
-      final dateMay = DateTime(2026, 5, 1);
-      expect(notifier.calculateEndDate(dateMay), DateTime(2026, 12, 31));
-
-      // Nov-Dec (non-leap year)
-      final dateNov = DateTime(2025, 11, 15);
-      expect(notifier.calculateEndDate(dateNov), DateTime(2026, 2, 28));
-
-      // Nov-Dec (leap year 2028 has 29 days)
-      final dateNovLeap = DateTime(2027, 11, 15);
-      expect(notifier.calculateEndDate(dateNovLeap), DateTime(2028, 2, 29));
+      expect(
+        notifier.calculateEndDate(DateTime(2026, 5, 1)),
+        DateTime(2026, 12, 31),
+      );
+      expect(
+        notifier.calculateEndDate(DateTime(2025, 11, 15)),
+        DateTime(2026, 2, 28),
+      );
+      expect(
+        notifier.calculateEndDate(DateTime(2027, 11, 15)),
+        DateTime(2028, 2, 29),
+      );
     });
 
     test('DetailViewModel fetches single detail', () async {

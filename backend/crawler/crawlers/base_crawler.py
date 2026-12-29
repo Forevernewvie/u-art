@@ -1,11 +1,34 @@
 import abc
-from datetime import datetime
-from pymongo import MongoClient
+import hashlib
 import os
 import re
-import hashlib
+from datetime import datetime, timezone
+from pymongo import MongoClient
 
-MONGO_URI = os.getenv("MONGO_URI", "mongodb://root:examplepassword@db:27017/uart?authSource=admin")
+DETAIL_TEXT_FIELDS = ("price", "cast", "runtime", "timeGuidance", "ageLimit", "posterUrl", "genre")
+
+
+def normalize_media_url(url: str) -> str:
+    """Upgrades legacy KOPIS HTTP/www media URLs to canonical HTTPS."""
+    if not url:
+        return ""
+    cleaned = url.strip()
+    for prefix in (
+        "http://www.kopis.or.kr/",
+        "https://www.kopis.or.kr/",
+        "http://kopis.or.kr/",
+    ):
+        if cleaned.startswith(prefix):
+            return "https://kopis.or.kr/" + cleaned[len(prefix) :]
+    return cleaned
+
+
+def _clean_text(value: str | None) -> str:
+    if not value:
+        return ""
+    text = value.strip()
+    return "" if text in ("None", "null") else text
+
 
 def canonical_date(d_str: str) -> str:
     """Normalizes YYYY-MM-DD or YYYY.MM.DD to YYYY.MM.DD."""
@@ -16,6 +39,7 @@ def canonical_date(d_str: str) -> str:
     if len(parts) == 3:
         return f"{parts[0]}.{parts[1].zfill(2)}.{parts[2].zfill(2)}"
     return cleaned
+
 
 def canonical_venue(v_str: str) -> str:
     """Normalizes venue names into core facility clusters without cross-district collision."""
@@ -37,16 +61,18 @@ def canonical_venue(v_str: str) -> str:
         return "서울주문화센터"
     if "현대예술관" in v_str:
         return "현대예술관"
-    return re.sub(r'[\s\W_]+', '', v_str)
+    return re.sub(r"[\s\W_]+", "", v_str)
+
 
 def canonical_title(t_str: str) -> str:
     """Strips regional brackets, subtitles, and symbols for fuzzy matching."""
     if not t_str:
         return ""
-    s = re.sub(r'\[.*?\]', '', t_str)
-    s = re.sub(r'\(.*?\)', '', s)
-    s = re.sub(r'[\s\W_]+', '', s)
+    s = re.sub(r"\[.*?\]", "", t_str)
+    s = re.sub(r"\(.*?\)", "", s)
+    s = re.sub(r"[\s\W_]+", "", s)
     return s.lower()
+
 
 def is_same_performance(perf_a: dict, perf_b: dict) -> bool:
     """Identity key check: canonical date + venue cluster + title fuzzy inclusion."""
@@ -70,9 +96,20 @@ def is_same_performance(perf_a: dict, perf_b: dict) -> bool:
         return True
 
     # 2. Significant keyword inclusion (handles '양파 콘서트' vs '양파X전진희 콘서트')
-    kws_a = set(re.findall(r'[가-힣a-zA-Z0-9]{2,}', perf_a.get("title", "")))
-    kws_b = set(re.findall(r'[가-힣a-zA-Z0-9]{2,}', perf_b.get("title", "")))
-    stopwords = {'울산', '공연', '콘서트', '연주회', '정기연주회', '대공연장', '소공연장', '함월홀', '기획', '초청'}
+    kws_a = set(re.findall(r"[가-힣a-zA-Z0-9]{2,}", perf_a.get("title", "")))
+    kws_b = set(re.findall(r"[가-힣a-zA-Z0-9]{2,}", perf_b.get("title", "")))
+    stopwords = {
+        "울산",
+        "공연",
+        "콘서트",
+        "연주회",
+        "정기연주회",
+        "대공연장",
+        "소공연장",
+        "함월홀",
+        "기획",
+        "초청",
+    }
     sig_a = kws_a - stopwords
     sig_b = kws_b - stopwords
     if sig_a and sig_b and any(w1 in w2 or w2 in w1 for w1 in sig_a for w2 in sig_b):
@@ -82,39 +119,44 @@ def is_same_performance(perf_a: dict, perf_b: dict) -> bool:
     min_len = min(len(title_a), len(title_b))
     if min_len >= 4:
         for i in range(len(title_a) - 3):
-            sub = title_a[i:i+4]
+            sub = title_a[i : i + 4]
             if sub in title_b:
                 return True
 
     return False
 
+
 def merge_booking_links(links_a: list, links_b: list) -> list:
     """
     Merges booking link lists:
-    - Removes duplicate URLs
+    - Removes duplicate URLs (case-insensitive)
     - Puts official venue direct booking links first
     """
-    seen_urls = set()
+    seen_urls: set[str] = set()
     venue_links = []
     other_links = []
 
-    for link in (links_a + links_b):
-        url = link.get("url", "").strip()
-        if not url or url in seen_urls:
+    for link in links_a + links_b:
+        url = (link.get("url") or "").strip()
+        lower_url = url.lower()
+        if not url or lower_url in seen_urls:
             continue
-        seen_urls.add(url)
+        seen_urls.add(lower_url)
         name = link.get("name", "")
-        # Official venue booking indicator
-        if any(kw in name for kw in ["중구", "문예회관", "공식", "직예매", "전당"]):
-            venue_links.append(link)
+        if any(kw in name for kw in ["중구", "문예회관", "공식", "직예매", "전당", "네이버"]):
+            venue_links.append({"name": name, "url": url})
         else:
-            other_links.append(link)
+            other_links.append({"name": name, "url": url})
 
     return venue_links + other_links
 
+
 class BaseCrawler(abc.ABC):
     def __init__(self):
-        self.client = MongoClient(MONGO_URI)
+        mongo_uri = os.getenv("MONGO_URI", "").strip()
+        if not mongo_uri:
+            raise RuntimeError("MONGO_URI environment variable is required")
+        self.client = MongoClient(mongo_uri)
         self.db = self.client.uart
         self.performances = self.db.performances
         self.success_count = 0
@@ -122,126 +164,126 @@ class BaseCrawler(abc.ABC):
         self.error_log = ""
 
     def save_performance(self, perf: dict):
-        # Normalize dates on ingestion
+        # Never persist deprecated isSoldOut field
+        perf.pop("isSoldOut", None)
+
+        # Normalize dates and media URLs on ingestion
         start_d = canonical_date(perf.get("startDate", ""))
         perf["startDate"] = start_d
         if perf.get("endDate"):
             perf["endDate"] = canonical_date(perf.get("endDate", ""))
 
+        if "posterUrl" in perf:
+            perf["posterUrl"] = normalize_media_url(perf.get("posterUrl") or "")
+        if "detailImages" in perf and isinstance(perf["detailImages"], list):
+            perf["detailImages"] = [
+                normalize_media_url(url) for url in perf["detailImages"] if url
+            ]
+
         perf["normTitle"] = canonical_title(perf.get("title", ""))
 
         # Ensure unique, stable deterministic ID
         if not perf.get("id"):
-            h = hashlib.md5(f"{perf.get('venue')}_{perf.get('normTitle')}_{start_d}".encode()).hexdigest()[:12]
+            raw_key = f"{perf.get('venue')}_{perf.get('normTitle')}_{start_d}".encode()
+            h = hashlib.md5(raw_key, usedforsecurity=False).hexdigest()[:12]
             perf["id"] = f"{perf.get('source', 'CRAWLED').lower()}_{h}"
 
         # 1. Search by date variations (dot and hyphen)
         dash_date = start_d.replace(".", "-")
-        candidates = list(self.performances.find({
-            "$or": [
-                {"startDate": start_d},
-                {"startDate": dash_date}
-            ]
-        }))
+        candidates = list(
+            self.performances.find(
+                {"$or": [{"startDate": start_d}, {"startDate": dash_date}]}
+            )
+        )
 
         matching_docs = [doc for doc in candidates if is_same_performance(perf, doc)]
         target_doc = None
         extra_docs = []
 
         if matching_docs:
-            # Prefer KOPIS document as primary baseline if available
             kopis_targets = [d for d in matching_docs if d.get("source") == "KOPIS"]
             target_doc = kopis_targets[0] if kopis_targets else matching_docs[0]
             extra_docs = [d for d in matching_docs if d["_id"] != target_doc["_id"]]
 
-        perf["updatedAt"] = datetime.now()
+        now_utc = datetime.now(timezone.utc)
+        perf["updatedAt"] = now_utc
 
         if target_doc:
             existing_source = target_doc.get("source", "CRAWLED")
             new_source = perf.get("source", "CRAWLED")
 
-            # Collect booking links from target and all extra duplicate docs
-            all_existing_links = target_doc.get("bookingLinks", []).copy()
+            all_existing_links = list(target_doc.get("bookingLinks", []))
             for ex in extra_docs:
                 all_existing_links.extend(ex.get("bookingLinks", []))
 
-            new_links = perf.get("bookingLinks", [])
-            merged_links = merge_booking_links(new_links, all_existing_links)
+            merged_links = merge_booking_links(
+                perf.get("bookingLinks", []), all_existing_links
+            )
 
-            # Sold out propagation: fresh CRAWLED live inspection is authoritative
-            if new_source == "CRAWLED" and "isSoldOut" in perf:
-                is_sold_out = perf["isSoldOut"] or perf.get("state") == "매진"
-            else:
-                is_sold_out = (
-                    perf.get("isSoldOut", False) or
-                    perf.get("state") == "매진" or
-                    target_doc.get("isSoldOut", False) or
-                    target_doc.get("state") == "매진" or
-                    any(ex.get("isSoldOut", False) or ex.get("state") == "매진" for ex in extra_docs)
-                )
-
-            if new_source == "KOPIS" and existing_source == "CRAWLED":
-                # KOPIS overwrites CRAWLED metadata, but prioritize CRAWLED direct booking links, price, detailed venue & sold out status
+            if new_source == "KOPIS":
+                # KOPIS is authoritative baseline; preserve rich fields if incoming lacks them
                 perf["bookingLinks"] = merged_links
-                if not perf.get("price") and target_doc.get("price"):
-                    perf["price"] = target_doc.get("price")
-                if "(" in target_doc.get("venue", ""):
+                for field in DETAIL_TEXT_FIELDS:
+                    if not _clean_text(perf.get(field)) and _clean_text(
+                        target_doc.get(field)
+                    ):
+                        perf[field] = target_doc.get(field)
+                if not perf.get("detailImages") and target_doc.get("detailImages"):
+                    perf["detailImages"] = target_doc.get("detailImages")
+                if "(" in (target_doc.get("venue") or "") and "(" not in (
+                    perf.get("venue") or ""
+                ):
                     perf["venue"] = target_doc.get("venue")
-                if is_sold_out:
-                    perf["state"] = "매진"
-                    perf["isSoldOut"] = True
-                else:
-                    perf["isSoldOut"] = False
+                perf.pop("isSoldOut", None)
                 self.performances.replace_one({"_id": target_doc["_id"]}, perf)
                 self.updated_count += 1
 
             elif new_source == "CRAWLED" and existing_source == "KOPIS":
-                # KOPIS baseline is preserved; update official direct links (1st), price, detailed venue & sold out flag
-                update_fields = {
+                # KOPIS baseline is preserved; enrich booking links, missing details, and detailed venue
+                update_fields: dict = {
                     "bookingLinks": merged_links,
-                    "updatedAt": datetime.now()
+                    "updatedAt": now_utc,
                 }
-                if perf.get("price") and not target_doc.get("price"):
-                    update_fields["price"] = perf.get("price")
-                if "(" in perf.get("venue", "") and "(" not in target_doc.get("venue", ""):
+                for field in DETAIL_TEXT_FIELDS:
+                    if _clean_text(perf.get(field)) and not _clean_text(
+                        target_doc.get(field)
+                    ):
+                        update_fields[field] = perf.get(field)
+                if perf.get("detailImages") and not target_doc.get("detailImages"):
+                    update_fields["detailImages"] = perf.get("detailImages")
+                if "(" in (perf.get("venue") or "") and "(" not in (
+                    target_doc.get("venue") or ""
+                ):
                     update_fields["venue"] = perf.get("venue")
-                if is_sold_out:
-                    update_fields["state"] = "매진"
-                    update_fields["isSoldOut"] = True
-                else:
-                    update_fields["isSoldOut"] = False
-                    if target_doc.get("state") == "매진":
-                        update_fields["state"] = "공연예정"
                 self.performances.update_one(
                     {"_id": target_doc["_id"]},
-                    {"$set": update_fields}
+                    {"$set": update_fields, "$unset": {"isSoldOut": ""}},
                 )
                 self.updated_count += 1
             else:
-                # Same source overwriting
+                # Same source (CRAWLED -> CRAWLED): keep merged links and non-empty fields
                 perf["bookingLinks"] = merged_links
-                if is_sold_out:
-                    perf["state"] = "매진"
-                    perf["isSoldOut"] = True
-                else:
-                    perf["isSoldOut"] = False
+                for field in DETAIL_TEXT_FIELDS:
+                    if not _clean_text(perf.get(field)) and _clean_text(
+                        target_doc.get(field)
+                    ):
+                        perf[field] = target_doc.get(field)
+                perf.pop("isSoldOut", None)
                 self.performances.replace_one({"_id": target_doc["_id"]}, perf)
                 self.updated_count += 1
 
-            # Self-healing: Delete any extra duplicate sister documents found
             if extra_docs:
-                self.performances.delete_many({"_id": {"$in": [d["_id"] for d in extra_docs]}})
+                self.performances.delete_many(
+                    {"_id": {"$in": [d["_id"] for d in extra_docs]}}
+                )
         else:
-            # New document
             self.performances.insert_one(perf)
             self.updated_count += 1
 
         self.success_count += 1
 
     def run(self):
-        """
-        Returns a tuple: (success_count, fail_count, new_updated_count, log_str)
-        """
+        """Returns a tuple: (success_count, fail_count, new_updated_count, log_str)."""
         self.success_count = 0
         self.updated_count = 0
         self.error_log = ""

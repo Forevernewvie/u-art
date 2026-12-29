@@ -32,7 +32,7 @@ void main() {
         },
       ];
 
-      when(mockClient.get(any, headers: anyNamed('headers'))).thenAnswer(
+      when(mockClient.get(any)).thenAnswer(
         (_) async =>
             http.Response.bytes(utf8.encode(json.encode(jsonResponse)), 200),
       );
@@ -47,11 +47,12 @@ void main() {
       expect(result.length, 1);
       expect(result.first.id, 'PF123');
       expect(result.first.title, 'Test Title');
+      verify(mockClient.get(any, headers: null)).called(1);
     });
 
     test('getPerformances throws on error', () async {
       when(
-        mockClient.get(any, headers: anyNamed('headers')),
+        mockClient.get(any),
       ).thenAnswer((_) async => http.Response('Error', 404));
 
       expect(
@@ -81,7 +82,7 @@ void main() {
         "detailImages": ["http://test.com/detail.jpg"],
       };
 
-      when(mockClient.get(any, headers: anyNamed('headers'))).thenAnswer(
+      when(mockClient.get(any)).thenAnswer(
         (_) async =>
             http.Response.bytes(utf8.encode(json.encode(jsonResponse)), 200),
       );
@@ -95,11 +96,12 @@ void main() {
       expect(result.bookingLinks.length, 1);
       expect(result.bookingLinks.first.name, '예매처');
       expect(result.detailImages.length, 1);
+      verify(mockClient.get(any, headers: null)).called(1);
     });
 
     test('getPerformanceDetail throws on error', () async {
       when(
-        mockClient.get(any, headers: anyNamed('headers')),
+        mockClient.get(any),
       ).thenAnswer((_) async => http.Response('Error', 404));
 
       expect(() => service.getPerformanceDetail('PF123'), throwsException);

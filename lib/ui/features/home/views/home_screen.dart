@@ -190,7 +190,20 @@ class HomeScreen extends ConsumerWidget {
         },
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, stack) => Center(
-          child: Text('오류가 발생했습니다.\n$error', textAlign: TextAlign.center),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.wifi_off, size: 64, color: Colors.white24),
+              const SizedBox(height: 16),
+              Text('오류가 발생했습니다.\n$error', textAlign: TextAlign.center),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: () =>
+                    ref.read(homeViewModelProvider.notifier).refresh(),
+                child: const Text('재시도'),
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -102,6 +102,8 @@ void main() {
 
     await tester.pumpAndSettle();
     expect(find.textContaining('오류가 발생했습니다.'), findsOneWidget);
+    await tester.tap(find.text('재시도'));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('SearchScreen interactions and error states', (tester) async {
@@ -199,7 +201,9 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('HomeScreen refresh indicator pulls and refreshes', (tester) async {
+  testWidgets('HomeScreen refresh indicator pulls and refreshes', (
+    tester,
+  ) async {
     final perf = Performance(
       id: '1',
       title: 'T',
@@ -215,9 +219,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          homeViewModelProvider.overrideWith(
-            () => MockHomeViewModel([perf]),
-          ),
+          homeViewModelProvider.overrideWith(() => MockHomeViewModel([perf])),
         ],
         child: const MaterialApp(home: HomeScreen()),
       ),
@@ -226,7 +228,11 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
 
-    await tester.fling(find.byType(CustomScrollView), const Offset(0, 300), 1000);
+    await tester.fling(
+      find.byType(CustomScrollView),
+      const Offset(0, 300),
+      1000,
+    );
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
   });
@@ -237,11 +243,17 @@ class MockHomeViewModel extends HomeViewModel {
   MockHomeViewModel(this._data);
   @override
   Future<List<Performance>> build() async => _data;
+  @override
+  Future<void> refresh() async {
+    state = AsyncData(_data);
+  }
 }
 
 class MockHomeViewModelError extends HomeViewModel {
   @override
   Future<List<Performance>> build() async => throw Exception('error');
+  @override
+  Future<void> refresh() async {}
 }
 
 class MockSearchViewModel extends SearchViewModel {

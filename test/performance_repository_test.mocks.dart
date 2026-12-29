@@ -4,13 +4,12 @@
 
 // ignore_for_file: no_leading_underscores_for_library_prefixes
 
-import 'dart:async' as _i4;
+import 'dart:async' as _i5;
 
 import 'package:mockito/mockito.dart' as _i1;
-import 'package:mockito/src/dummies.dart' as _i6;
+import 'package:mockito/src/dummies.dart' as _i4;
 import 'package:u_art/data/models/performance.dart' as _i2;
-import 'package:u_art/data/services/kopis_service.dart' as _i3;
-import 'package:u_art/data/services/uart_api_service.dart' as _i5;
+import 'package:u_art/data/services/uart_api_service.dart' as _i3;
 
 // ignore_for_file: type=lint
 // ignore_for_file: avoid_redundant_argument_values
@@ -33,74 +32,10 @@ class _FakePerformanceDetail_0 extends _i1.SmartFake
     : super(parent, parentInvocation);
 }
 
-/// A class which mocks [KopisService].
-///
-/// See the documentation for Mockito's code generation for more information.
-class MockKopisService extends _i1.Mock implements _i3.KopisService {
-  MockKopisService() {
-    _i1.throwOnMissingStub(this);
-  }
-
-  @override
-  _i4.Future<List<_i2.Performance>> getPerformances({
-    required String? stdate,
-    required String? eddate,
-    String? shprfnmfct,
-    String? signgucode,
-    int? cpage = 1,
-    int? rows = 100,
-  }) =>
-      (super.noSuchMethod(
-            Invocation.method(#getPerformances, [], {
-              #stdate: stdate,
-              #eddate: eddate,
-              #shprfnmfct: shprfnmfct,
-              #signgucode: signgucode,
-              #cpage: cpage,
-              #rows: rows,
-            }),
-            returnValue: _i4.Future<List<_i2.Performance>>.value(
-              <_i2.Performance>[],
-            ),
-          )
-          as _i4.Future<List<_i2.Performance>>);
-
-  @override
-  _i4.Future<List<_i2.Performance>> getAllPerformancesByRegion({
-    required String? stdate,
-    required String? eddate,
-    String? signgucode = '31',
-  }) =>
-      (super.noSuchMethod(
-            Invocation.method(#getAllPerformancesByRegion, [], {
-              #stdate: stdate,
-              #eddate: eddate,
-              #signgucode: signgucode,
-            }),
-            returnValue: _i4.Future<List<_i2.Performance>>.value(
-              <_i2.Performance>[],
-            ),
-          )
-          as _i4.Future<List<_i2.Performance>>);
-
-  @override
-  _i4.Future<_i2.PerformanceDetail> getPerformanceDetail(String? id) =>
-      (super.noSuchMethod(
-            Invocation.method(#getPerformanceDetail, [id]),
-            returnValue: _i4.Future<_i2.PerformanceDetail>.value(
-              _FakePerformanceDetail_0(
-                this,
-                Invocation.method(#getPerformanceDetail, [id]),
-              ),
-            ),
-          )
-          as _i4.Future<_i2.PerformanceDetail>);
-}
-
 /// A class which mocks [UartApiService].
 ///
 /// See the documentation for Mockito's code generation for more information.
-class MockUartApiService extends _i1.Mock implements _i5.UartApiService {
+class MockUartApiService extends _i1.Mock implements _i3.UartApiService {
   MockUartApiService() {
     _i1.throwOnMissingStub(this);
   }
@@ -109,7 +44,7 @@ class MockUartApiService extends _i1.Mock implements _i5.UartApiService {
   String get baseUrl =>
       (super.noSuchMethod(
             Invocation.getter(#baseUrl),
-            returnValue: _i6.dummyValue<String>(
+            returnValue: _i4.dummyValue<String>(
               this,
               Invocation.getter(#baseUrl),
             ),
@@ -117,35 +52,39 @@ class MockUartApiService extends _i1.Mock implements _i5.UartApiService {
           as String);
 
   @override
-  _i4.Future<List<_i2.Performance>> getPerformances({
-    required String? stdate,
-    required String? eddate,
-    String? venue,
+  _i5.Future<List<_i2.Performance>> getPerformances({
     String? genre,
+    String? venue,
+    String? q,
+    String? stdate,
+    String? eddate,
+    String? district,
   }) =>
       (super.noSuchMethod(
             Invocation.method(#getPerformances, [], {
+              #genre: genre,
+              #venue: venue,
+              #q: q,
               #stdate: stdate,
               #eddate: eddate,
-              #venue: venue,
-              #genre: genre,
+              #district: district,
             }),
-            returnValue: _i4.Future<List<_i2.Performance>>.value(
+            returnValue: _i5.Future<List<_i2.Performance>>.value(
               <_i2.Performance>[],
             ),
           )
-          as _i4.Future<List<_i2.Performance>>);
+          as _i5.Future<List<_i2.Performance>>);
 
   @override
-  _i4.Future<_i2.PerformanceDetail> getPerformanceDetail(String? id) =>
+  _i5.Future<_i2.PerformanceDetail> getPerformanceDetail(String? id) =>
       (super.noSuchMethod(
             Invocation.method(#getPerformanceDetail, [id]),
-            returnValue: _i4.Future<_i2.PerformanceDetail>.value(
+            returnValue: _i5.Future<_i2.PerformanceDetail>.value(
               _FakePerformanceDetail_0(
                 this,
                 Invocation.method(#getPerformanceDetail, [id]),
               ),
             ),
           )
-          as _i4.Future<_i2.PerformanceDetail>);
+          as _i5.Future<_i2.PerformanceDetail>);
 }
