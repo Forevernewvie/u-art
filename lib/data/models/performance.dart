@@ -143,13 +143,19 @@ String mapVenueToDistrict(String venue) {
       venue.contains('아트홀 마당') ||
       venue.contains('토마토소극장') ||
       venue.contains('J아트홀') ||
-      venue.contains('태화강국가정원')) {
+      venue.contains('태화강국가정원') ||
+      venue.contains('로얄앵커') ||
+      venue.contains('학생교육문화회관')) {
     return '중구';
   }
   if (venue.contains('남구') ||
       venue.contains('울산문화예술회관') ||
       venue.contains('울산문예회관') ||
-      venue.contains('울산대공원')) {
+      venue.contains('울산대공원') ||
+      venue.contains('KBS홀') ||
+      venue.contains('KBS울산홀') ||
+      venue.contains('모스트 아트홀') ||
+      venue.contains('장생포문화창고')) {
     return '남구';
   }
   if (venue.contains('북구') || venue.contains('레미어린이극장')) {
@@ -161,7 +167,9 @@ String mapVenueToDistrict(String venue) {
       venue.contains('꽃바위')) {
     return '동구';
   }
-  if (venue.contains('울주') || venue.contains('서울주')) {
+  if (venue.contains('울주') ||
+      venue.contains('서울주') ||
+      venue.contains('온양문화복지센터')) {
     return '울주군';
   }
   return '전체';

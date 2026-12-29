@@ -164,6 +164,12 @@ void main() {
           'https://ticket.interpark.com/Ticket/Goods/GoodsInfo.asp?GoodsCode=1',
         );
         expect(mapVenueToDistrict('레미어린이극장 [울산진장]'), '북구');
+        expect(mapVenueToDistrict('KBS홀 [울산]'), '남구');
+        expect(mapVenueToDistrict('모스트 아트홀(MOCT Art Hall)'), '남구');
+        expect(mapVenueToDistrict('장생포문화창고'), '남구');
+        expect(mapVenueToDistrict('로얄앵커 [울산]'), '중구');
+        expect(mapVenueToDistrict('울산광역시학생교육문화회관'), '중구');
+        expect(mapVenueToDistrict('온양문화복지센터'), '울주군');
         expect(mapVenueToDistrict('아트홀 마당'), '중구');
         expect(mapVenueToDistrict('토마토소극장'), '중구');
         expect(mapVenueToDistrict('J아트홀'), '중구');

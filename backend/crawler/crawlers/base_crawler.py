@@ -222,15 +222,41 @@ def map_venue_to_district(venue: str) -> str:
         return "전체"
     if any(bad in venue for bad in ("강남구", "강동구", "강북구")):
         return "전체"
-    if any(kw in venue for kw in ("중구문화의전당", "중구", "함월홀", "달빛마루", "아트홀 마당", "토마토소극장", "J아트홀", "태화강국가정원")):
+    if any(
+        kw in venue
+        for kw in (
+            "중구문화의전당",
+            "중구",
+            "함월홀",
+            "달빛마루",
+            "아트홀 마당",
+            "토마토소극장",
+            "J아트홀",
+            "태화강국가정원",
+            "로얄앵커",
+            "학생교육문화회관",
+        )
+    ):
         return "중구"
-    if any(kw in venue for kw in ("남구", "울산문화예술회관", "울산문예회관", "울산대공원")):
+    if any(
+        kw in venue
+        for kw in (
+            "남구",
+            "울산문화예술회관",
+            "울산문예회관",
+            "울산대공원",
+            "KBS홀",
+            "KBS울산홀",
+            "모스트 아트홀",
+            "장생포문화창고",
+        )
+    ):
         return "남구"
     if any(kw in venue for kw in ("북구", "레미어린이극장")):
         return "북구"
     if any(kw in venue for kw in ("동구", "현대예술관", "HD아트센터", "꽃바위")):
         return "동구"
-    if any(kw in venue for kw in ("울주", "서울주")):
+    if any(kw in venue for kw in ("울주", "서울주", "온양문화복지센터")):
         return "울주군"
     return "전체"
 

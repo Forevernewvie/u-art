@@ -655,6 +655,12 @@ def test_normalize_venue_district_and_booking_url():
         == "울산문화예술회관 (대공연장)"
     )
     assert map_venue_to_district("레미어린이극장 [울산진장]") == "북구"
+    assert map_venue_to_district("KBS홀 [울산]") == "남구"
+    assert map_venue_to_district("모스트 아트홀(MOCT Art Hall)") == "남구"
+    assert map_venue_to_district("장생포문화창고") == "남구"
+    assert map_venue_to_district("로얄앵커 [울산]") == "중구"
+    assert map_venue_to_district("울산광역시학생교육문화회관") == "중구"
+    assert map_venue_to_district("온양문화복지센터") == "울주군"
     assert map_venue_to_district("아트홀 마당") == "중구"
     assert map_venue_to_district("토마토소극장") == "중구"
     assert map_venue_to_district("J아트홀") == "중구"
