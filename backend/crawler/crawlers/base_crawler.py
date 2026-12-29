@@ -87,6 +87,7 @@ def canonical_venue(v_str: str) -> str:
     """Normalizes venue names into core facility clusters without cross-district collision."""
     if not v_str:
         return ""
+    v_str = normalize_venue_name(v_str)
     if "북구" in v_str and ("문화예술회관" in v_str or "문예회관" in v_str):
         return "북구문화예술회관"
     if "울주" in v_str and ("문화예술회관" in v_str or "문예회관" in v_str):
@@ -243,15 +244,19 @@ class BaseCrawler(abc.ABC):
             h = hashlib.md5(raw_key, usedforsecurity=False).hexdigest()[:12]
             perf["id"] = f"{perf.get('source', 'CRAWLED').lower()}_{h}"
 
-        # 1. Search by date variations (dot and hyphen)
+        # 1. Search by exact ID first, plus date variations (dot and hyphen)
         dash_date = start_d.replace(".", "-")
-        candidates = list(
-            self.performances.find(
-                {"$or": [{"startDate": start_d}, {"startDate": dash_date}]}
-            )
-        )
+        or_clauses: list[dict] = [{"startDate": start_d}, {"startDate": dash_date}]
+        if perf.get("id"):
+            or_clauses.insert(0, {"id": perf["id"]})
+        candidates = list(self.performances.find({"$or": or_clauses}))
 
-        matching_docs = [doc for doc in candidates if is_same_performance(perf, doc)]
+        matching_docs = [
+            doc
+            for doc in candidates
+            if (perf.get("id") and doc.get("id") == perf["id"])
+            or is_same_performance(perf, doc)
+        ]
         target_doc = None
         extra_docs = []
 
@@ -285,10 +290,9 @@ class BaseCrawler(abc.ABC):
                         perf[field] = target_doc.get(field)
                 if not perf.get("detailImages") and target_doc.get("detailImages"):
                     perf["detailImages"] = target_doc.get("detailImages")
-                if "(" in (target_doc.get("venue") or "") and "(" not in (
-                    perf.get("venue") or ""
-                ):
-                    perf["venue"] = target_doc.get("venue")
+                existing_venue = normalize_venue_name(target_doc.get("venue") or "")
+                if "(" in existing_venue and "(" not in (perf.get("venue") or ""):
+                    perf["venue"] = existing_venue
                 perf.pop("isSoldOut", None)
                 self.performances.replace_one({"_id": target_doc["_id"]}, perf)
                 self.updated_count += 1

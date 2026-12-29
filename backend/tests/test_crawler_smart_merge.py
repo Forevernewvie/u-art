@@ -670,6 +670,46 @@ def test_normalize_venue_district_and_booking_url():
     )
 
 
+def test_save_performance_matches_existing_id_when_venue_changes_shape():
+    """Updating an existing ID whose stored venue has duplicate parens must never trigger duplicate insert."""
+    mock_db = mongomock.MongoClient().uart
+    mock_db.performances.insert_one(
+        {
+            "id": "PF309635",
+            "kopisId": "PF309635",
+            "source": "KOPIS",
+            "title": "WINWIN 2nd CONCERT: OUR MOMENT [울산]",
+            "startDate": "2027.01.31",
+            "endDate": "2027.01.31",
+            "venue": "J아트홀 (J아트홀)",
+            "district": "전체",
+            "bookingLinks": [],
+        }
+    )
+    crawler = MockBaseCrawler(mock_db)
+    crawler.save_performance(
+        {
+            "id": "PF309635",
+            "kopisId": "PF309635",
+            "source": "KOPIS",
+            "title": "WINWIN 2nd CONCERT: OUR MOMENT [울산]",
+            "startDate": "2027.01.31",
+            "endDate": "2027.01.31",
+            "venue": "J아트홀 (J아트홀)",
+            "price": "전석 15,000원",
+            "bookingLinks": [
+                {"name": "네이버N예약", "url": "https://booking.naver.com/1"}
+            ],
+        }
+    )
+
+    assert mock_db.performances.count_documents({}) == 1
+    doc = mock_db.performances.find_one({"id": "PF309635"})
+    assert doc["venue"] == "J아트홀"
+    assert doc["district"] == "중구"
+    assert doc["price"] == "전석 15,000원"
+
+
 def test_main_email_report_skips_without_smtp_env(monkeypatch, capsys):
     """send_email_report skips gracefully when SMTP env vars are not set."""
     import main as crawler_main
