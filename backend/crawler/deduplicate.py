@@ -14,7 +14,6 @@ from crawlers.base_crawler import (
     is_same_performance,
     map_venue_to_district,
     merge_booking_links,
-    normalize_booking_url,
     normalize_media_url,
     normalize_venue_name,
 )
@@ -194,14 +193,7 @@ def run_deduplication(dry_run: bool = False, uri: str | None = None):
                     if mapped_district != "전체":
                         updates["district"] = mapped_district
                 old_links = doc.get("bookingLinks") or []
-                new_links = [
-                    {
-                        **link,
-                        "url": normalize_booking_url(link.get("url") or ""),
-                    }
-                    for link in old_links
-                    if (link.get("url") or "").strip()
-                ]
+                new_links = merge_booking_links(old_links, [])
                 if new_links != old_links:
                     updates["bookingLinks"] = new_links
                 if updates:

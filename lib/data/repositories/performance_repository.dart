@@ -257,31 +257,27 @@ class PerformanceRepository {
         .getPerformanceDetail(id)
         .timeout(_requestTimeout);
 
-    if (_isJungguVenue(detail.venue)) {
-      return _normalizeJungguDetail(detail);
+    // Booking link normalization/deduplication lives solely in backend/crawler.
+    // The client only supplies an official fallback URL when the list is empty.
+    if (detail.bookingLinks.isNotEmpty) {
+      return detail;
     }
 
-    if (detail.bookingLinks.isEmpty && detail.venue.contains('울산문화예술회관')) {
-      return PerformanceDetail(
-        id: detail.id,
-        title: detail.title,
-        startDate: detail.startDate,
-        endDate: detail.endDate,
-        venue: detail.venue,
-        cast: detail.cast,
-        runtime: detail.runtime,
-        timeGuidance: detail.timeGuidance,
-        ageLimit: detail.ageLimit,
-        price: detail.price,
-        posterUrl: detail.posterUrl,
-        genre: detail.genre,
-        state: detail.state,
-        district: detail.district,
-        bookingLinks: const [
-          BookingLink(name: '울산문화예술회관 공식 예매', url: _ucacOfficialUrl),
-        ],
-        detailImages: detail.detailImages,
-      );
+    if (_isJungguVenue(detail.venue)) {
+      final isFree =
+          detail.price.contains('무료') || detail.price.contains('전석무료');
+      return _withBookingLinks(detail, [
+        BookingLink(
+          name: isFree ? '중구문화의전당 공식 안내' : '중구문화의전당 공식 예매',
+          url: _jungguOfficialUrl,
+        ),
+      ]);
+    }
+
+    if (detail.venue.contains('울산문화예술회관')) {
+      return _withBookingLinks(detail, const [
+        BookingLink(name: '울산문화예술회관 공식 예매', url: _ucacOfficialUrl),
+      ]);
     }
 
     return detail;
@@ -293,54 +289,10 @@ class PerformanceRepository {
         venue.contains('달빛마루');
   }
 
-  PerformanceDetail _normalizeJungguDetail(PerformanceDetail detail) {
-    final hasInfoOnly =
-        detail.bookingLinks.any((l) => l.name.contains('안내')) ||
-        detail.price.contains('무료') ||
-        detail.price.contains('전석무료');
-    final jungguOfficialLink = BookingLink(
-      name: hasInfoOnly ? '중구문화의전당 공식 안내' : '중구문화의전당 공식 예매',
-      url: _jungguOfficialUrl,
-    );
-
-    final seenUrls = <String>{_jungguOfficialUrl.toLowerCase()};
-    final directBookingLinks = <BookingLink>[];
-    final otherLinks = <BookingLink>[];
-
-    for (final link in detail.bookingLinks) {
-      final cleanUrl = link.url.trim();
-      final lowerUrl = cleanUrl.toLowerCase();
-      if (cleanUrl.isEmpty ||
-          lowerUrl.contains('artscenter.junggu.ulsan.kr') ||
-          link.name.contains('중구문화의전당')) {
-        continue;
-      }
-      if (!seenUrls.add(lowerUrl)) {
-        continue;
-      }
-
-      if (lowerUrl.contains('booking.naver.com') ||
-          lowerUrl.contains('/goods/') ||
-          link.name.contains('네이버')) {
-        directBookingLinks.add(link);
-      } else {
-        otherLinks.add(link);
-      }
-    }
-
-    final updatedLinks = [
-      ...directBookingLinks,
-      jungguOfficialLink,
-      ...otherLinks,
-    ];
-
-    final hasLinkChanged =
-        updatedLinks.length != detail.bookingLinks.length ||
-        detail.bookingLinks.isEmpty ||
-        detail.bookingLinks.first.url != updatedLinks.first.url;
-
-    if (!hasLinkChanged) return detail;
-
+  PerformanceDetail _withBookingLinks(
+    PerformanceDetail detail,
+    List<BookingLink> bookingLinks,
+  ) {
     return PerformanceDetail(
       id: detail.id,
       title: detail.title,
@@ -356,7 +308,7 @@ class PerformanceRepository {
       genre: detail.genre,
       state: detail.state,
       district: detail.district,
-      bookingLinks: updatedLinks,
+      bookingLinks: bookingLinks,
       detailImages: detail.detailImages,
     );
   }

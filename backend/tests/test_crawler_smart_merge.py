@@ -710,6 +710,139 @@ def test_save_performance_matches_existing_id_when_venue_changes_shape():
     assert doc["price"] == "전석 15,000원"
 
 
+def test_merge_booking_links_canonical_dedupe_and_detail_preference():
+    """Collapses duplicate per_sn/prcValue URLs and drops generic list links when detail URL exists."""
+    from crawlers.base_crawler import merge_booking_links
+
+    # PF309718 case: detail per_sn=596 + generic list URL
+    pf309718 = merge_booking_links(
+        [
+            {
+                "name": "울산문화예술회관 공식 예매",
+                "url": "https://www.ulsan.go.kr/ucac/art/page.do?mnu_code=mnu001002&cmd=2&per_sn=596",
+            },
+            {
+                "name": "울산문화예술회관",
+                "url": "https://www.ulsan.go.kr/ucac/art/page.do?mnu_code=mnu001002",
+            },
+        ],
+        [],
+    )
+    assert len(pf309718) == 1
+    assert "per_sn=596" in pf309718[0]["url"]
+
+    # PF309540 case: two URLs pointing to the same per_sn=590
+    pf309540 = merge_booking_links(
+        [
+            {
+                "name": "울산문화예술회관 공식 예매",
+                "url": "https://www.ulsan.go.kr/ucac/art/page.do?mnu_code=mnu001002&cmd=2&per_sn=590",
+            },
+            {
+                "name": "울산문화예술회관",
+                "url": "https://www.ulsan.go.kr/ucac/art/page.do?mnu_code=mnu001002&site_code=art&cmd=2&per_sn=590&res_cate=ResCateCD_001",
+            },
+        ],
+        [],
+    )
+    assert len(pf309540) == 1
+    assert pf309540[0]["name"] == "울산문화예술회관 공식 예매"
+
+    # PF307530 case: Junggu detail prcValue wins over generic 01_Menu/01.do
+    pf307530 = merge_booking_links(
+        [
+            {
+                "name": "중구문화의전당 공식 안내",
+                "url": "https://artscenter.junggu.ulsan.kr/01_Menu/01.do",
+            },
+            {
+                "name": "울산중구문화의전당",
+                "url": "https://artscenter.junggu.ulsan.kr/01_Menu/01_view.do?prcValue=P0001914&searchCat1=PFMANC",
+            },
+        ],
+        [],
+    )
+    assert len(pf307530) == 1
+    assert "prcValue=P0001914" in pf307530[0]["url"]
+
+
+def test_validate_data_quality_separates_hard_errors_and_warnings():
+    """Hard errors fail CI while new venues/genres/duplicates surface as warnings."""
+    from validate_data_quality import evaluate_data_quality
+
+    docs = [
+        {
+            "id": "OK1",
+            "title": "정상 공연",
+            "startDate": "2027.01.10",
+            "endDate": "2027.01.11",
+            "venue": "울산문화예술회관 (대공연장)",
+            "district": "남구",
+            "genre": "클래식",
+            "price": "전석 10,000원",
+            "posterUrl": "https://kopis.or.kr/ok.jpg",
+            "bookingLinks": [
+                {
+                    "name": "울산문화예술회관 공식 예매",
+                    "url": "https://www.ulsan.go.kr/ucac/art/page.do?mnu_code=mnu001002&cmd=2&per_sn=1",
+                }
+            ],
+        },
+        {
+            "id": "WARN1",
+            "title": "신규 장르 공연",
+            "startDate": "2027.01.15",
+            "endDate": "2027.01.15",
+            "venue": "새공연장",
+            "district": "전체",
+            "genre": "신규장르",
+            "price": "",
+            "posterUrl": "https://kopis.or.kr/w.jpg",
+            "bookingLinks": [
+                {
+                    "name": "공식",
+                    "url": "https://www.ulsan.go.kr/ucac/art/page.do?mnu_code=mnu001002&cmd=2&per_sn=2",
+                },
+                {
+                    "name": "목록",
+                    "url": "https://www.ulsan.go.kr/ucac/art/page.do?mnu_code=mnu001002",
+                },
+            ],
+        },
+        {
+            "id": "ERR1",
+            "title": "치명 결함 공연",
+            "startDate": "2027.02.10",
+            "endDate": "2027.02.01",
+            "isSoldOut": True,
+        },
+        {
+            "id": "ERR2",
+            "title": "HTTP 링크 공연",
+            "startDate": "2027.02.10",
+            "endDate": "2027.02.12",
+            "venue": "울산문화예술회관",
+            "district": "남구",
+            "genre": "뮤지컬",
+            "price": "10,000원",
+            "posterUrl": "http://www.kopis.or.kr/old.jpg",
+            "bookingLinks": [
+                {"name": "티켓링크", "url": "http://www.ticketlink.co.kr/product/1"}
+            ],
+        },
+    ]
+
+    hard_errors, warnings = evaluate_data_quality(docs, today_str="2026.12.29")
+    assert any("ERR1" in e and "isSoldOut" in e for e in hard_errors)
+    assert any("ERR1" in e and "Invalid/reversed date" in e for e in hard_errors)
+    assert any("ERR2" in e and "HTTP posterUrl" in e for e in hard_errors)
+    assert any("ERR2" in e and "ticketlink" in e for e in hard_errors)
+    assert any("WARN1" in w and "Unmapped district" in w for w in warnings)
+    assert any("WARN1" in w and "Unrecognized genre" in w for w in warnings)
+    assert any("WARN1" in w and "Both list and detail" in w for w in warnings)
+    assert any("WARN1" in w and "missing price" in w for w in warnings)
+
+
 def test_main_email_report_skips_without_smtp_env(monkeypatch, capsys):
     """send_email_report skips gracefully when SMTP env vars are not set."""
     import main as crawler_main

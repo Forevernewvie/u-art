@@ -51,3 +51,8 @@ jobs:
         env:
           MONGO_URI: ${{ secrets.MONGO_URI }}
         run: python deduplicate.py
+
+      - name: Run Data Quality Gate
+        env:
+          MONGO_URI: ${{ secrets.MONGO_URI }}
+        run: python validate_data_quality.py

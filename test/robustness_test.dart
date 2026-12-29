@@ -259,13 +259,55 @@ void main() {
     );
 
     test(
-      'getPerformanceDetail prioritizes Junggu official booking link as primary link',
+      'getPerformanceDetail preserves backend Junggu deep link verbatim',
       () async {
         const jungguDoc = PerformanceDetail(
-          id: 'PF_JUNGGU_01',
-          title: '중구 클래식 연주회',
-          startDate: '2026.10.01',
-          endDate: '2026.10.01',
+          id: 'PF307530',
+          title: '아트 온 스크린, 백조의 호수 [울산] (영상화)',
+          startDate: '2026.12.29',
+          endDate: '2026.12.29',
+          venue: '울산중구문화의전당 (함월홀 (2층))',
+          cast: '',
+          runtime: '2시간 12분',
+          timeGuidance: '19:30',
+          ageLimit: '8세 이상',
+          price: '전석무료',
+          posterUrl: 'https://kopis.or.kr/swan.jpg',
+          genre: '무용(서양/한국무용)',
+          state: '공연중',
+          district: '중구',
+          bookingLinks: [
+            BookingLink(
+              name: '울산중구문화의전당',
+              url:
+                  'https://artscenter.junggu.ulsan.kr/01_Menu/01_view.do?prcValue=P0001914&searchCat1=PFMANC',
+            ),
+          ],
+          detailImages: [],
+        );
+
+        when(
+          mockService.getPerformanceDetail('PF307530'),
+        ).thenAnswer((_) async => jungguDoc);
+
+        final result = await repo.getPerformanceDetail('PF307530');
+        expect(result.bookingLinks.length, 1);
+        expect(result.bookingLinks.first.name, '울산중구문화의전당');
+        expect(
+          result.bookingLinks.first.url,
+          'https://artscenter.junggu.ulsan.kr/01_Menu/01_view.do?prcValue=P0001914&searchCat1=PFMANC',
+        );
+      },
+    );
+
+    test(
+      'getPerformanceDetail adds Junggu official fallback only when backend links are empty',
+      () async {
+        const emptyPaidDoc = PerformanceDetail(
+          id: 'PF_JUNGGU_PAID',
+          title: '유료 연주회',
+          startDate: '2027.01.10',
+          endDate: '2027.01.10',
           venue: '중구문화의전당 함월홀',
           cast: '',
           runtime: '',
@@ -276,31 +318,26 @@ void main() {
           genre: '클래식',
           state: '공연예정',
           district: '중구',
-          bookingLinks: [
-            BookingLink(
-              name: '인터파크 티켓 검색',
-              url: 'https://tickets.interpark.com/search?keyword=test',
-            ),
-          ],
+          bookingLinks: [],
           detailImages: [],
         );
 
         when(
-          mockService.getPerformanceDetail('PF_JUNGGU_01'),
-        ).thenAnswer((_) async => jungguDoc);
+          mockService.getPerformanceDetail('PF_JUNGGU_PAID'),
+        ).thenAnswer((_) async => emptyPaidDoc);
 
-        final result = await repo.getPerformanceDetail('PF_JUNGGU_01');
+        final result = await repo.getPerformanceDetail('PF_JUNGGU_PAID');
+        expect(result.bookingLinks.length, 1);
         expect(result.bookingLinks.first.name, '중구문화의전당 공식 예매');
         expect(
           result.bookingLinks.first.url,
           'https://artscenter.junggu.ulsan.kr/01_Menu/01.do',
         );
-        expect(result.bookingLinks.length, 2);
       },
     );
 
     test(
-      'Naver direct booking link is prioritized before Junggu official link',
+      'getPerformanceDetail preserves Naver direct booking link order from backend',
       () async {
         const naverDoc = PerformanceDetail(
           id: 'PF_BEAUTY_BEAST',
@@ -322,6 +359,10 @@ void main() {
               name: '네이버N예약',
               url: 'https://booking.naver.com/booking/12/bizes/1698367',
             ),
+            BookingLink(
+              name: '중구문화의전당 공식 예매',
+              url: 'https://artscenter.junggu.ulsan.kr/01_Menu/01.do',
+            ),
           ],
           detailImages: [],
         );
@@ -333,55 +374,6 @@ void main() {
         final result = await repo.getPerformanceDetail('PF_BEAUTY_BEAST');
         expect(result.bookingLinks.first.name, '네이버N예약');
         expect(result.bookingLinks[1].name, '중구문화의전당 공식 예매');
-      },
-    );
-
-    test(
-      'strictly deduplicates duplicate URLs and sets official info label for free shows',
-      () async {
-        const doc = PerformanceDetail(
-          id: 'PF_DUPLICATE_TEST',
-          title: '무료 야외 영화 콘서트',
-          startDate: '2026.09.25',
-          endDate: '2026.09.25',
-          venue: '중구문화의전당 달빛마루',
-          cast: '',
-          runtime: '',
-          timeGuidance: '',
-          ageLimit: '전체 관람가',
-          price: '전석 무료',
-          posterUrl: '',
-          genre: '영화',
-          state: '공연예정',
-          district: '중구',
-          bookingLinks: [
-            BookingLink(
-              name: '중구 홈',
-              url: 'https://artscenter.junggu.ulsan.kr',
-            ),
-            BookingLink(
-              name: '중구 홈 중복',
-              url: 'https://artscenter.junggu.ulsan.kr/01_Menu/01.do',
-            ),
-            BookingLink(
-              name: '인터파크 1',
-              url: 'https://tickets.interpark.com/search?keyword=movie',
-            ),
-            BookingLink(
-              name: '인터파크 1 중복',
-              url: 'https://tickets.interpark.com/search?keyword=movie',
-            ),
-          ],
-          detailImages: [],
-        );
-
-        when(
-          mockService.getPerformanceDetail('PF_DUPLICATE_TEST'),
-        ).thenAnswer((_) async => doc);
-
-        final result = await repo.getPerformanceDetail('PF_DUPLICATE_TEST');
-        expect(result.bookingLinks.first.name, '중구문화의전당 공식 안내');
-        expect(result.bookingLinks.length, 2);
       },
     );
   });

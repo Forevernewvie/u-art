@@ -3,6 +3,7 @@ import hashlib
 import os
 import re
 from datetime import datetime, timezone
+from urllib.parse import parse_qs, urlparse
 from pymongo import MongoClient
 
 DETAIL_TEXT_FIELDS = ("price", "cast", "runtime", "timeGuidance", "ageLimit", "posterUrl", "genre")
@@ -169,29 +170,112 @@ def is_same_performance(perf_a: dict, perf_b: dict) -> bool:
     return False
 
 
+def _booking_link_identity(url: str) -> tuple[str, bool]:
+    """
+    Returns (canonical_identity_key, is_detail_link) for a booking URL.
+    Used to collapse duplicate links pointing to the same show (e.g. same per_sn/prcValue)
+    and drop generic list links when a specific detail link exists for the same venue host.
+    """
+    parsed = urlparse(url)
+    host = parsed.netloc.lower().removeprefix("www.")
+    path = parsed.path.rstrip("/")
+    qs = parse_qs(parsed.query)
+
+    if host == "ulsan.go.kr" and "/ucac/art" in path:
+        per_sn = qs.get("per_sn", [""])[0].strip()
+        if per_sn:
+            return (f"ucac:{per_sn}", True)
+        return ("ucac:__list__", False)
+
+    if host == "artscenter.junggu.ulsan.kr":
+        prc_value = qs.get("prcValue", [""])[0].strip()
+        if prc_value:
+            return (f"junggu:{prc_value}", True)
+        return ("junggu:__list__", False)
+
+    if host == "booking.naver.com":
+        m = re.search(r"/bizes/(\d+)", path)
+        if m:
+            return (f"naver:{m.group(1)}", True)
+
+    if host == "ticket.interpark.com":
+        goods = qs.get("GoodsCode", [""])[0].strip()
+        if goods:
+            return (f"interpark:{goods}", True)
+
+    if host == "ticketlink.co.kr":
+        m = re.search(r"/product/(\d+)", path)
+        if m:
+            return (f"ticketlink:{m.group(1)}", True)
+
+    if host == "ticket.yes24.com":
+        m = re.search(r"/Perf/(\d+)", path, re.IGNORECASE)
+        if m:
+            return (f"yes24:{m.group(1)}", True)
+
+    normalized = f"{parsed.scheme.lower()}://{host}{path}"
+    if parsed.query:
+        normalized = f"{normalized}?{parsed.query}"
+    return (normalized.lower(), True)
+
+
+def _is_better_link(candidate: dict, current: dict) -> bool:
+    cand_name = candidate.get("name", "")
+    curr_name = current.get("name", "")
+    cand_has_official = any(kw in cand_name for kw in ("공식", "직예매", "예매"))
+    curr_has_official = any(kw in curr_name for kw in ("공식", "직예매", "예매"))
+    if cand_has_official != curr_has_official:
+        return cand_has_official
+    return len(candidate.get("url", "")) < len(current.get("url", ""))
+
+
 def merge_booking_links(links_a: list, links_b: list) -> list:
     """
-    Merges booking link lists:
-    - Removes duplicate URLs (case-insensitive)
-    - Puts official venue direct booking links first
+    Single source of truth for booking link normalization & deduplication:
+    - Upgrades known HTTPS-capable ticketing URLs
+    - Collapses duplicate URLs sharing canonical show ID (per_sn, prcValue, GoodsCode, etc.)
+    - Drops generic venue list URLs when a specific detail link exists for that venue
+    - Prioritizes direct Naver / official venue booking links first
     """
-    seen_urls: set[str] = set()
-    venue_links = []
-    other_links = []
+    by_identity: dict[str, tuple[dict, bool]] = {}
 
     for link in links_a + links_b:
         url = normalize_booking_url(link.get("url") or "")
-        lower_url = url.lower()
-        if not url or lower_url in seen_urls:
+        if not url:
             continue
-        seen_urls.add(lower_url)
-        name = link.get("name", "")
-        if any(kw in name for kw in ["중구", "문예회관", "공식", "직예매", "전당", "네이버"]):
-            venue_links.append({"name": name, "url": url})
-        else:
-            other_links.append({"name": name, "url": url})
+        name = (link.get("name") or "").strip() or "예매처"
+        clean_link = {"name": name, "url": url}
+        identity, is_detail = _booking_link_identity(url)
 
-    return venue_links + other_links
+        if identity not in by_identity:
+            by_identity[identity] = (clean_link, is_detail)
+        elif _is_better_link(clean_link, by_identity[identity][0]):
+            by_identity[identity] = (clean_link, is_detail)
+
+    detail_prefixes = {
+        key.split(":", 1)[0]
+        for key, (_link, is_detail) in by_identity.items()
+        if is_detail and key.startswith(("ucac:", "junggu:"))
+    }
+
+    priority_links = []
+    other_links = []
+    for key, (clean_link, is_detail) in by_identity.items():
+        if not is_detail and key.split(":", 1)[0] in detail_prefixes:
+            continue
+        name = clean_link["name"]
+        url_lower = clean_link["url"].lower()
+        if (
+            "booking.naver.com" in url_lower
+            or any(
+                kw in name for kw in ("중구", "문예회관", "공식", "직예매", "전당", "네이버")
+            )
+        ):
+            priority_links.append(clean_link)
+        else:
+            other_links.append(clean_link)
+
+    return priority_links + other_links
 
 
 class BaseCrawler(abc.ABC):
