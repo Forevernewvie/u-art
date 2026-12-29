@@ -8,6 +8,9 @@ import 'package:timezone/timezone.dart' as tz;
 
 class MockFlutterLocalNotificationsPlugin extends Mock
     implements FlutterLocalNotificationsPlugin {
+  AndroidScheduleMode? lastScheduleMode;
+  int zonedScheduleCallCount = 0;
+
   @override
   Future<bool?> initialize({
     required InitializationSettings settings,
@@ -31,7 +34,10 @@ class MockFlutterLocalNotificationsPlugin extends Mock
     required AndroidScheduleMode androidScheduleMode,
     String? payload,
     DateTimeComponents? matchDateTimeComponents,
-  }) async {}
+  }) async {
+    lastScheduleMode = androidScheduleMode;
+    zonedScheduleCallCount++;
+  }
 }
 
 void main() {
@@ -90,6 +96,11 @@ void main() {
       );
 
       await service.scheduleD1Notification(detail);
+      expect(mockPlugin.zonedScheduleCallCount, equals(1));
+      expect(
+        mockPlugin.lastScheduleMode,
+        equals(AndroidScheduleMode.inexactAllowWhileIdle),
+      );
     });
 
     test('scheduleD1Notification handles exceptions gracefully', () async {
@@ -116,7 +127,7 @@ void main() {
       await service.scheduleD1Notification(detail);
     });
 
-    test('scheduleTicketOpenNotification does not crash', () async {
+    test('scheduleTicketOpenNotification schedules with inexactAllowWhileIdle', () async {
       final detail = PerformanceDetail(
         id: '1',
         title: 'T',
@@ -137,6 +148,10 @@ void main() {
       );
 
       await service.scheduleTicketOpenNotification(detail);
+      expect(
+        mockPlugin.lastScheduleMode,
+        equals(AndroidScheduleMode.inexactAllowWhileIdle),
+      );
     });
 
     test('cancelNotification does not crash', () async {
