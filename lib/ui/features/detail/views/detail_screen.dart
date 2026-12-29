@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:add_2_calendar/add_2_calendar.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:u_art/data/models/performance.dart';
+import 'package:u_art/data/services/notification_service.dart';
 import '../view_models/detail_view_model.dart';
 import '../../bookmark/view_models/bookmark_view_model.dart';
 
@@ -53,12 +54,20 @@ class DetailScreen extends ConsumerWidget {
                 await ref.read(bookmarkProvider.notifier).toggleBookmark(id);
                 if (!context.mounted) return;
                 final nowBookmarked = ref.read(bookmarkProvider).contains(id);
+                final permissionDenied = ref
+                    .read(notificationServiceProvider)
+                    .lastPermissionDenied;
+                final message = nowBookmarked
+                    ? (permissionDenied
+                          ? '찜 목록에 추가되었습니다. D-1 알림을 받으려면 기기 설정에서 알림 권한을 허용해 주세요.'
+                          : '찜 목록에 추가되었습니다.')
+                    : '찜 목록에서 삭제되었습니다.';
                 messenger.showSnackBar(
                   SnackBar(
-                    content: Text(
-                      nowBookmarked ? '찜 목록에 추가되었습니다.' : '찜 목록에서 삭제되었습니다.',
+                    content: Text(message),
+                    duration: Duration(
+                      seconds: (nowBookmarked && permissionDenied) ? 4 : 3,
                     ),
-                    duration: const Duration(seconds: 3),
                   ),
                 );
               },

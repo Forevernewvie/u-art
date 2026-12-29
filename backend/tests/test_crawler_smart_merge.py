@@ -1402,3 +1402,63 @@ def test_cycle_e_round2_regressions():
     assert kept_kopis["ageLimit"] == "8세 이상"
     assert kept_kopis["detailImages"] == ["https://artscenter.junggu.ulsan.kr/d.jpg"]
     assert kept_kopis["venue"] == "중구문화의전당 (함월홀)"
+
+
+def test_ensure_indexes_and_aliases_preservation():
+    from ensure_indexes import ensure_indexes
+    from main import send_pipeline_report
+
+    mock_db = mongomock.MongoClient().uart
+    names = ensure_indexes(mock_db)
+    assert len(names) == 8
+    assert "idx_id_unique" in names
+    assert "idx_aliases" in names
+    # Idempotent re-run
+    assert ensure_indexes(mock_db) == names
+
+    # KOPIS absorbing CRAWLED preserves CRAWLED id inside aliases
+    crawler = MockBaseCrawler(mock_db)
+    crawler.save_performance(
+        {
+            "id": "crawled_abc123",
+            "source": "CRAWLED",
+            "title": "별칭 보존 공연",
+            "startDate": "2027.03.05",
+            "endDate": "2027.03.05",
+            "venue": "울산문화예술회관 (대공연장)",
+            "bookingLinks": [],
+        }
+    )
+    crawler.save_performance(
+        {
+            "id": "PF_ALIAS_1",
+            "kopisId": "PF_ALIAS_1",
+            "source": "KOPIS",
+            "title": "별칭 보존 공연 [울산]",
+            "startDate": "2027.03.05",
+            "endDate": "2027.03.05",
+            "venue": "울산문화예술회관",
+            "bookingLinks": [],
+        }
+    )
+    doc = mock_db.performances.find_one({"id": "PF_ALIAS_1"})
+    assert doc is not None
+    assert "crawled_abc123" in doc.get("aliases", [])
+
+    # Subsequent CRAWLED refresh still retains alias on KOPIS master
+    crawler.save_performance(
+        {
+            "id": "crawled_abc999",
+            "source": "CRAWLED",
+            "title": "별칭 보존 공연",
+            "startDate": "2027.03.05",
+            "endDate": "2027.03.05",
+            "venue": "울산문화예술회관 (대공연장)",
+            "bookingLinks": [],
+        }
+    )
+    doc2 = mock_db.performances.find_one({"id": "PF_ALIAS_1"})
+    assert set(doc2.get("aliases", [])) == {"crawled_abc123", "crawled_abc999"}
+
+    # send_pipeline_report exits cleanly without SMTP env
+    send_pipeline_report("success", "success", "success", "ok")

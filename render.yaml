@@ -1,17 +1,17 @@
 services:
   - type: web
-    name: u-art-api
-    runtime: node
+    name: u-art
+    runtime: docker
     plan: free
     region: singapore
     rootDir: backend/api
-    buildCommand: npm ci --omit=dev
-    startCommand: node server.js
-    healthCheckPath: /api/health
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/live
     envVars:
       - key: NODE_VERSION
         value: "22"
       - key: MONGO_URI
         sync: false
       - key: PORT
-        value: 3000
+        value: "3000"

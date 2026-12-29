@@ -130,10 +130,16 @@ class _NoOpNotificationService extends NotificationService {
   int cancelledCount = 0;
 
   @override
-  Future<void> initialize({bool requestPermissions = true}) async {}
+  Future<void> initialize({
+    bool requestPermissions = true,
+    void Function(String performanceId)? onNotificationTap,
+  }) async {}
 
   @override
-  Future<void> scheduleD1Notification(PerformanceDetail detail) async {
+  Future<void> scheduleD1Notification(
+    PerformanceDetail detail, {
+    bool requestPermissions = true,
+  }) async {
     scheduledCount++;
   }
 

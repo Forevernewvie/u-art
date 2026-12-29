@@ -768,6 +768,21 @@ class BaseCrawler(abc.ABC):
 
             if new_source == "KOPIS":
                 perf["bookingLinks"] = merged_links
+                alias_ids: set[str] = set()
+                for donor in donors:
+                    for existing_alias in donor.get("aliases") or []:
+                        if isinstance(existing_alias, str) and existing_alias and existing_alias != perf["id"]:
+                            alias_ids.add(existing_alias)
+                    donor_id = donor.get("id")
+                    if (
+                        isinstance(donor_id, str)
+                        and donor_id
+                        and donor_id != perf["id"]
+                        and donor.get("source") != "KOPIS"
+                    ):
+                        alias_ids.add(donor_id)
+                if alias_ids:
+                    perf["aliases"] = sorted(alias_ids)
                 for field in DETAIL_TEXT_FIELDS:
                     if not _clean_text(perf.get(field)):
                         for donor in donors:
@@ -799,6 +814,23 @@ class BaseCrawler(abc.ABC):
                     "bookingLinks": merged_links,
                     "updatedAt": now_utc,
                 }
+                alias_ids: set[str] = {
+                    a
+                    for a in (target_doc.get("aliases") or [])
+                    if isinstance(a, str) and a and a != target_doc.get("id")
+                }
+                incoming_id = perf.get("id")
+                if isinstance(incoming_id, str) and incoming_id and incoming_id != target_doc.get("id"):
+                    alias_ids.add(incoming_id)
+                for ex in extra_docs:
+                    for a in ex.get("aliases") or []:
+                        if isinstance(a, str) and a and a != target_doc.get("id"):
+                            alias_ids.add(a)
+                    ex_id = ex.get("id")
+                    if isinstance(ex_id, str) and ex_id and ex_id != target_doc.get("id"):
+                        alias_ids.add(ex_id)
+                if alias_ids:
+                    update_fields["aliases"] = sorted(alias_ids)
                 crawled_donors = [perf, *extra_docs]
                 for field in DETAIL_TEXT_FIELDS:
                     if not _clean_text(target_doc.get(field)):

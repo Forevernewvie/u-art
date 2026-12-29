@@ -106,5 +106,96 @@ void main() {
 
       expect(() => service.getPerformanceDetail('PF123'), throwsException);
     });
+
+    test(
+      'getPerformances handles q, district, and invalid response shape',
+      () async {
+        when(
+          mockClient.get(any),
+        ).thenAnswer((_) async => http.Response('{}', 200));
+
+        expect(
+          () => service.getPerformances(q: '갈라', district: '남구'),
+          throwsA(isA<FormatException>()),
+        );
+
+        final captured =
+            verify(mockClient.get(captureAny)).captured.single as Uri;
+        expect(captured.queryParameters['q'], '갈라');
+        expect(captured.queryParameters['district'], '남구');
+      },
+    );
+
+    test(
+      'getPerformanceDetail throws FormatException on non-map JSON',
+      () async {
+        when(
+          mockClient.get(any),
+        ).thenAnswer((_) async => http.Response('[]', 200));
+
+        expect(
+          () => service.getPerformanceDetail('PF123'),
+          throwsA(isA<FormatException>()),
+        );
+      },
+    );
+
+    test(
+      'getPerformancesByIds deduplicates, chunks by 100, and handles empty',
+      () async {
+        expect(await service.getPerformancesByIds(['', '  ']), isEmpty);
+        verifyNever(mockClient.get(any));
+
+        final ids = List.generate(105, (i) => 'PF$i')..add('PF0');
+        when(mockClient.get(any)).thenAnswer((invocation) async {
+          final uri = invocation.positionalArguments.first as Uri;
+          final batch = uri.queryParameters['ids']!.split(',');
+          final body = batch
+              .map(
+                (id) => {
+                  'id': id,
+                  'title': 'T-$id',
+                  'startDate': '2027.01.01',
+                  'endDate': '2027.01.02',
+                  'venue': 'V',
+                  'posterUrl': '',
+                  'genre': '클래식',
+                  'state': '공연예정',
+                  'aliases': ['old_$id'],
+                },
+              )
+              .toList();
+          return http.Response.bytes(utf8.encode(json.encode(body)), 200);
+        });
+
+        final results = await service.getPerformancesByIds(ids);
+        expect(results.length, 105);
+        expect(results.first.aliases, ['old_PF0']);
+
+        final uris = verify(mockClient.get(captureAny)).captured.cast<Uri>();
+        expect(uris.length, 2);
+        expect(uris[0].queryParameters['ids']!.split(',').length, 100);
+        expect(uris[1].queryParameters['ids']!.split(',').length, 5);
+      },
+    );
+
+    test(
+      'getPerformancesByIds throws on HTTP error and non-list JSON',
+      () async {
+        when(
+          mockClient.get(any),
+        ).thenAnswer((_) async => http.Response('Bad Request', 400));
+        expect(() => service.getPerformancesByIds(['PF1']), throwsException);
+
+        when(
+          mockClient.get(any),
+        ).thenAnswer((_) async => http.Response('{}', 200));
+        expect(
+          () => service.getPerformancesByIds(['PF1']),
+          throwsA(isA<FormatException>()),
+        );
+        service.close();
+      },
+    );
   });
 }

@@ -125,6 +125,20 @@ def run_deduplication(dry_run: bool = False, uri: str | None = None):
                 "normTitle": canonical_title(master.get("title", "")),
                 "updatedAt": now_utc,
             }
+            alias_ids: set[str] = {
+                a
+                for a in (master.get("aliases") or [])
+                if isinstance(a, str) and a and a != master.get("id")
+            }
+            for other in others:
+                for a in other.get("aliases") or []:
+                    if isinstance(a, str) and a and a != master.get("id"):
+                        alias_ids.add(a)
+                other_id = other.get("id")
+                if isinstance(other_id, str) and other_id and other_id != master.get("id"):
+                    alias_ids.add(other_id)
+            if alias_ids:
+                update_fields["aliases"] = sorted(alias_ids)
             if master.get("endDate"):
                 update_fields["endDate"] = canonical_date(master.get("endDate", "")) or master.get("endDate", "")
 

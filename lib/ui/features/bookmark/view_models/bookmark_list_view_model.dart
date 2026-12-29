@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:u_art/data/models/performance.dart';
 import 'package:u_art/data/repositories/performance_repository.dart';
@@ -9,6 +8,10 @@ part 'bookmark_list_view_model.g.dart';
 
 @riverpod
 class BookmarkListViewModel extends _$BookmarkListViewModel {
+  List<String> _unavailableIds = const [];
+
+  List<String> get unavailableIds => List.unmodifiable(_unavailableIds);
+
   @override
   Future<List<PerformanceDetail>> build() async {
     return _fetchBookmarkedDetails();
@@ -16,43 +19,43 @@ class BookmarkListViewModel extends _$BookmarkListViewModel {
 
   Future<List<PerformanceDetail>> _fetchBookmarkedDetails() async {
     final bookmarks = ref.watch(bookmarkProvider);
-    if (bookmarks.isEmpty) return [];
+    if (bookmarks.isEmpty) {
+      _unavailableIds = const [];
+      return [];
+    }
 
     final repo = ref.read(performanceRepositoryProvider);
     final nowStr = formatDateDot(kstNow());
-    Object? lastError;
+    final fetched = await repo.getPerformancesByIds(bookmarks);
 
-    final fetched = await Future.wait(
-      bookmarks.map((id) async {
-        try {
-          final detail = await repo.getPerformanceDetail(id);
-          return (bookmarkId: id, detail: detail);
-        } catch (e) {
-          lastError = e;
-          if (kDebugMode) {
-            debugPrint('Failed to fetch bookmarked performance $id: $e');
-          }
-          return null;
-        }
-      }),
-    );
-
-    if (fetched.every((entry) => entry == null)) {
-      throw lastError ?? Exception('찜한 공연 정보를 불러오지 못했습니다.');
+    final byRequestedId = <String, PerformanceDetail>{};
+    for (final detail in fetched) {
+      byRequestedId[detail.id] = detail;
+      for (final alias in detail.aliases) {
+        byRequestedId[alias] = detail;
+      }
     }
 
     final details = <PerformanceDetail>[];
+    final seenResolvedIds = <String>{};
     final expiredIds = <String>[];
+    final missingIds = <String>[];
 
-    for (final entry in fetched) {
-      if (entry == null) continue;
-      final parsedEnd = parseStrictDateDot(entry.detail.endDate);
+    for (final bookmarkId in bookmarks) {
+      final matched = byRequestedId[bookmarkId];
+      if (matched == null) {
+        missingIds.add(bookmarkId);
+        continue;
+      }
+      final parsedEnd = parseStrictDateDot(matched.endDate);
       if (parsedEnd != null && formatDateDot(parsedEnd).compareTo(nowStr) < 0) {
-        expiredIds.add(entry.bookmarkId);
-      } else {
-        details.add(entry.detail);
+        expiredIds.add(bookmarkId);
+      } else if (seenResolvedIds.add(matched.id)) {
+        details.add(matched);
       }
     }
+
+    _unavailableIds = missingIds;
 
     if (expiredIds.isNotEmpty) {
       Future.microtask(() {
@@ -70,5 +73,12 @@ class BookmarkListViewModel extends _$BookmarkListViewModel {
       return da.compareTo(db);
     });
     return details;
+  }
+
+  Future<void> removeUnavailableBookmarks() async {
+    final toRemove = List<String>.from(_unavailableIds);
+    if (toRemove.isEmpty) return;
+    _unavailableIds = const [];
+    await ref.read(bookmarkProvider.notifier).removeExpiredBookmarks(toRemove);
   }
 }

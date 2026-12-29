@@ -289,6 +289,7 @@ class PerformanceDetail {
   final String district;
   final List<BookingLink> bookingLinks;
   final List<String> detailImages;
+  final List<String> aliases;
 
   const PerformanceDetail({
     required this.id,
@@ -307,6 +308,7 @@ class PerformanceDetail {
     required this.district,
     required this.bookingLinks,
     required this.detailImages,
+    this.aliases = const [],
   });
 
   factory PerformanceDetail.fromJson(Map<String, dynamic> json) {
@@ -358,6 +360,15 @@ class PerformanceDetail {
               .whereType<String>()
               .map(normalizeMediaUrl)
               .where((url) => url.isNotEmpty)
+              .toList(),
+        _ => const [],
+      },
+      aliases: switch (json['aliases']) {
+        final List<dynamic> values =>
+          values
+              .whereType<String>()
+              .map((e) => e.trim())
+              .where((e) => e.isNotEmpty)
               .toList(),
         _ => const [],
       },

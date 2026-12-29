@@ -3,8 +3,8 @@
 ![Flutter Version](https://img.shields.io/badge/Flutter-3.41-blue?logo=flutter)
 ![Dart Version](https://img.shields.io/badge/Dart-3.11-0175C2?logo=dart)
 ![Node API](https://img.shields.io/badge/Express-5.3%20%7C%20Mongoose%209-339933?logo=node.js)
-![Coverage](https://img.shields.io/badge/Coverage-89.31%25-brightgreen)
-![Tests](https://img.shields.io/badge/Full--Stack%20Tests-117%2F117%20Passed-success)
+![Coverage](https://img.shields.io/badge/Coverage-98.85%25-brightgreen)
+![Tests](https://img.shields.io/badge/Full--Stack%20Tests-139%2F139%20Passed-success)
 ![CI/CD](https://github.com/Forevernewvie/u-art/actions/workflows/ci.yml/badge.svg)
 
 U-Art는 울산 시민들을 위한 **맞춤형 문화예술 공연 통합 플랫폼**입니다. KOPIS(공연예술통합전산망) 공공 API(목록 + 상세)와 울산 관내 공연장(중구문화의전당, 울산문화예술회관 등) 데이터를 클라우드 배치 크롤러로 수집·병합하여 제공합니다.
@@ -17,7 +17,7 @@ U-Art는 울산 시민들을 위한 **맞춤형 문화예술 공연 통합 플�
 - ⚡ **SWR(Stale-While-Revalidate) 3단계 캐싱**: 메모리(L1) + `SharedPreferences` 디스크(L2) + 백그라운드 재검증(장애·빈 응답 시 기존 캐시 보호)
 - 🧠 **Smart Merge & 서버 측 KOPIS 상세 보강**: 백엔드 크롤러가 KOPIS 상세 API(`price`, `cast`, `runtime`, `timeGuidance`, `ageLimit`, `detailImages`, `bookingLinks`)와 지자체 크롤링 데이터(상세 홀·직예매 링크·가격, 연도 전환 처리)를 HTTPS로 수집·병합해 MongoDB에 적재
 - 🔑 **Keyless 모바일 클라이언트**: Flutter 앱은 API 키나 `xml` 의존성을 내장하지 않으며, 레거시 HTTP KOPIS 이미지 URL을 HTTPS로 자동 정규화
-- ⭐ **찜 목록 & 알림**: 북마크 공연의 D-1 로컬 알림(`inexactAllowWhileIdle`, 데모 5초 알림 제거) 및 정규식 검증 기반 기간 만료 항목 안전 정리
+- ⭐ **찜 목록 & 알림**: 배치 조회(`GET /api/performances?ids=...`) + `aliases` 병합 키 매핑, 만료 항목 자동 제거 및 찾을 수 없는 ID 정리 배너, D-1 로컬 알림(`inexactAllowWhileIdle`) 탭 상세 이동·콜드스타트 재스케줄링·권한 거부 안내 SnackBar
 - 📅 **캘린더 연동**: 탭 한 번으로 기기 기본 캘린더에 공연 일정 추가
 
 ---
@@ -47,10 +47,10 @@ flowchart TD
 ## 🛠️ 기술 스택 (Tech Stack)
 
 - **Frontend (Mobile)**: Flutter 3.41, Dart 3.11 (`strict-casts`, `strict-raw-types`, `ko_KR` 로컬라이제이션), Riverpod, GoRouter, SharedPreferences, CachedNetworkImage
-- **Backend (API)**: Node.js 22 (ESM), Express 5.3, Mongoose 9.13 (Render Docker non-root `USER node`, 보안 헤더·엄격 입력 검증·`maxTimeMS`·`503` 헬스체크·JSON 404·결정론적 페이지네이션)
-- **Crawler**: Python 3.12+, Requests (HTTPS 검증 + Retry Session + `resp.content` 바이트 파싱), BeautifulSoup4, PyMongo (GitHub Actions `TZ: Asia/Seoul` 6시간 스케줄 + `deduplicate.py` 백업 보관 한도 + `validate_data_quality.py` 품질 게이트)
+- **Backend (API)**: Node.js 22 (ESM), Express 5.3, Mongoose 9.13 (Render Docker non-root `USER node`, 보안 헤더·엄격 입력 검증·`maxTimeMS`·`/api/live` vs `/api/health` 분리·`?ids=` 배치 조회·`aliases` 조회·JSON 404·결정론적 페이지네이션)
+- **Crawler**: Python 3.12+, Requests (HTTPS 검증 + Retry Session + `resp.content` 바이트 파싱), BeautifulSoup4, PyMongo (SHA 고정 해시 락파일 `requirements.lock`, `ensure_indexes.py` 멱등 인덱스 보장, GitHub Actions `TZ: Asia/Seoul` 6시간 스케줄 + `deduplicate.py` `aliases` 보존/백업 한도 + `validate_data_quality.py` 품질 게이트 후 통합 이메일 리포트)
 - **Database**: MongoDB Atlas
-- **CI/CD**: GitHub Actions (`ci.yml`, `crawler.yml`, `release.yml`)
+- **CI/CD**: GitHub Actions (`ci.yml`, `crawler.yml`, `release.yml`, `security-audit.yml` — 전 액션 커밋 SHA 고정, CI Docker 빌드 검증, 주간 `npm audit` 분리)
 
 ---
 
@@ -77,8 +77,8 @@ flutter test integration_test/app_e2e_test.dart -d <device-id>
 
 - **포맷팅**: `dart format --output=none --set-exit-if-changed lib test integration_test` 통과
 - **정적 분석**: `flutter analyze` ➔ **0 Warnings, 0 Errors**
-- **테스트 현황**: **117 / 117 전원 통과** (Flutter 82 + Python 26 + Node.js 9) + `integration_test` (iPhone 17 Pro iOS 26.2 통과)
-- **라인 커버리지**: **89.31%** (`1212 / 1357` 라인, `.g.dart` 제외)
+- **테스트 현황**: **139 / 139 전원 통과** (Flutter 100 + Python 27 + Node.js 12) + `integration_test` (iPhone 17 Pro iOS 26.2)
+- **라인 커버리지**: **98.85%** (`1462 / 1479` 라인, `.g.dart` 제외)
 
 ---
 

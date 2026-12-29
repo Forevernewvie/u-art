@@ -33,7 +33,7 @@ final class SearchViewModelProvider
   SearchViewModel create() => SearchViewModel();
 }
 
-String _$searchViewModelHash() => r'6bd85752f6cfd0ca94e178d12c63ddbff99e2fb9';
+String _$searchViewModelHash() => r'781633ae9c008e73f07506e1ed560539aed8b60d';
 
 abstract class _$SearchViewModel extends $AsyncNotifier<List<Performance>> {
   FutureOr<List<Performance>> build();

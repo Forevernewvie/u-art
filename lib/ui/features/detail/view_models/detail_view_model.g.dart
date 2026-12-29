@@ -50,7 +50,7 @@ final class DetailViewModelProvider
   }
 }
 
-String _$detailViewModelHash() => r'b99f33c3a77aa30e8e80a97690fd82ec518a3dfc';
+String _$detailViewModelHash() => r'1758dd151b2f8db0a1a69087e1acd0ffb6536d75';
 
 final class DetailViewModelFamily extends $Family
     with

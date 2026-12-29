@@ -28,28 +28,43 @@ class NotificationService {
   final FlutterLocalNotificationsPlugin _plugin;
   bool _initialized = false;
   bool _permissionsRequested = false;
+  bool? _lastPermissionGranted;
   Future<void>? _initFuture;
+  void Function(String performanceId)? _onNotificationTap;
 
   NotificationService({FlutterLocalNotificationsPlugin? plugin})
     : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
 
-  Future<void> initialize({bool requestPermissions = true}) async {
+  bool get lastPermissionDenied => _lastPermissionGranted == false;
+
+  Future<void> initialize({
+    bool requestPermissions = true,
+    void Function(String performanceId)? onNotificationTap,
+  }) async {
+    if (onNotificationTap != null) {
+      _onNotificationTap = onNotificationTap;
+    }
     if (!_initialized) {
       _initFuture ??= _doInitialize();
       await _initFuture;
     }
     if (requestPermissions && !_permissionsRequested && !kIsWeb) {
       _permissionsRequested = true;
-      await _plugin
-          .resolvePlatformSpecificImplementation<
-            AndroidFlutterLocalNotificationsPlugin
-          >()
-          ?.requestNotificationsPermission();
-      await _plugin
-          .resolvePlatformSpecificImplementation<
-            IOSFlutterLocalNotificationsPlugin
-          >()
-          ?.requestPermissions(alert: true, badge: true, sound: true);
+      bool? granted;
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        granted = await _plugin
+            .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin
+            >()
+            ?.requestNotificationsPermission();
+      } else if (defaultTargetPlatform == TargetPlatform.iOS) {
+        granted = await _plugin
+            .resolvePlatformSpecificImplementation<
+              IOSFlutterLocalNotificationsPlugin
+            >()
+            ?.requestPermissions(alert: true, badge: true, sound: true);
+      }
+      _lastPermissionGranted = granted;
     }
   }
 
@@ -72,8 +87,32 @@ class NotificationService {
           iOS: initializationSettingsDarwin,
         );
 
-    await _plugin.initialize(settings: initializationSettings);
+    await _plugin.initialize(
+      settings: initializationSettings,
+      onDidReceiveNotificationResponse: (response) {
+        final payload = response.payload?.trim() ?? '';
+        if (payload.isNotEmpty) {
+          _onNotificationTap?.call(payload);
+        }
+      },
+    );
     _initialized = true;
+  }
+
+  Future<String?> getInitialNotificationPayload() async {
+    try {
+      await initialize(requestPermissions: false);
+      final details = await _plugin.getNotificationAppLaunchDetails();
+      if (details != null && details.didNotificationLaunchApp) {
+        final payload = details.notificationResponse?.payload?.trim() ?? '';
+        return payload.isNotEmpty ? payload : null;
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('Failed to inspect initial notification payload: $e');
+      }
+    }
+    return null;
   }
 
   Future<void> cancelNotification(String id) async {
@@ -87,8 +126,14 @@ class NotificationService {
     }
   }
 
-  Future<void> scheduleD1Notification(PerformanceDetail detail) async {
-    await initialize(requestPermissions: true);
+  Future<void> scheduleD1Notification(
+    PerformanceDetail detail, {
+    bool requestPermissions = true,
+  }) async {
+    await initialize(requestPermissions: requestPermissions);
+    if (requestPermissions && lastPermissionDenied) {
+      return;
+    }
 
     try {
       if (detail.state == '공연취소') return;
@@ -130,6 +175,17 @@ class NotificationService {
       if (kDebugMode) {
         debugPrint('Failed to schedule notification: $e');
       }
+    }
+  }
+
+  /// Re-syncs D-1 alarms for existing bookmarks on startup without prompting permissions.
+  Future<void> syncBookmarkedNotifications(
+    List<PerformanceDetail> details,
+  ) async {
+    if (details.isEmpty || lastPermissionDenied) return;
+    await initialize(requestPermissions: false);
+    for (final detail in details) {
+      await scheduleD1Notification(detail, requestPermissions: false);
     }
   }
 }

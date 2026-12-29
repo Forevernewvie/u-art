@@ -41,7 +41,7 @@ final class BookmarkNotifierProvider
   }
 }
 
-String _$bookmarkNotifierHash() => r'51ef840af00e418284f0fe0b795a3a6bf36b116d';
+String _$bookmarkNotifierHash() => r'8b671b2cd793ad4fb6a321c68000e22431d874c6';
 
 abstract class _$BookmarkNotifier extends $Notifier<List<String>> {
   List<String> build();

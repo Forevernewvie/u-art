@@ -90,6 +90,88 @@ describe('U-Art Node.js API (ESM / Express 5 / Mongoose 9)', () => {
     assert.equal(res.body.error, 'Database unavailable');
   });
 
+  test('GET /api/live returns 200 OK even when DB is disconnected', async () => {
+    const res = await request(app).get('/api/live');
+    assert.equal(res.status, 200);
+    assert.equal(res.body.status, 'OK');
+    assert.equal(res.headers['cache-control'], 'no-store');
+  });
+
+  test('GET /api/performances?ids=... performs validated batch lookup across id/kopisId/aliases', async (t) => {
+    let capturedFilter;
+    let capturedLimit;
+    const sampleDocs = [
+      { id: 'PF1', title: '공연 1', aliases: ['crawled_old'] },
+      { id: 'PF2', title: '공연 2' },
+    ];
+    withMockedConnectedDb(t, {
+      findImpl: (filter) => {
+        capturedFilter = filter;
+        return {
+          sort() {
+            return this;
+          },
+          skip() {
+            return this;
+          },
+          limit(n) {
+            capturedLimit = n;
+            return this;
+          },
+          maxTimeMS() {
+            return this;
+          },
+          lean: async () => sampleDocs,
+        };
+      },
+    });
+
+    const ok = await request(app).get(
+      '/api/performances?ids=crawled_old,PF2,PF2',
+    );
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body.length, 2);
+    assert.equal(capturedLimit, 2);
+    assert.deepEqual(capturedFilter.$or, [
+      { id: { $in: ['crawled_old', 'PF2'] } },
+      { kopisId: { $in: ['crawled_old', 'PF2'] } },
+      { aliases: { $in: ['crawled_old', 'PF2'] } },
+    ]);
+
+    for (const bad of [
+      '/api/performances?ids=',
+      '/api/performances?ids=bad%00id',
+      '/api/performances?ids=bad/id',
+      `/api/performances?ids=${Array.from({ length: 101 }, (_, i) => `PF${i}`).join(',')}`,
+    ]) {
+      const res = await request(app).get(bad);
+      assert.equal(res.status, 400, `Expected 400 for ${bad}`);
+    }
+  });
+
+  test('GET /api/performances/:id searches aliases as well as id and kopisId', async (t) => {
+    let capturedQuery;
+    withMockedConnectedDb(t, {
+      findOneImpl: (query) => {
+        capturedQuery = query;
+        return {
+          maxTimeMS() {
+            return this;
+          },
+          lean: async () => ({ id: 'PF1', aliases: ['crawled_old'] }),
+        };
+      },
+    });
+    const res = await request(app).get('/api/performances/crawled_old');
+    assert.equal(res.status, 200);
+    assert.equal(res.body.id, 'PF1');
+    assert.deepEqual(capturedQuery.$or, [
+      { id: 'crawled_old' },
+      { kopisId: 'crawled_old' },
+      { aliases: 'crawled_old' },
+    ]);
+  });
+
   test('GET /api/performances returns sorted filtered records with pagination & maxTimeMS', async (t) => {
     let capturedFilter;
     let capturedSort;

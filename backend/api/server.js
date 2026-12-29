@@ -33,6 +33,7 @@ const MONGO_DB_NAME = (process.env.MONGO_DB_NAME || 'uart').trim();
 const BASE_RETRY_DELAY_MS = 5000;
 const MAX_RETRY_DELAY_MS = 60000;
 const MAX_QUERY_LEN = 120;
+const MAX_BATCH_IDS = 100;
 const MAX_LIMIT = 500;
 const DEFAULT_LIMIT = 500;
 const QUERY_TIMEOUT_MS = 5000;
@@ -124,6 +125,43 @@ export function buildPerformanceFilter(query = {}) {
 }
 
 function parsePerformanceQuery(query = {}) {
+  if (query.ids !== undefined) {
+    if (typeof query.ids !== 'string') {
+      return { error: 'Invalid query parameter: ids' };
+    }
+    if (CONTROL_CHAR_RE.test(query.ids)) {
+      return { error: 'Invalid characters in query parameter: ids' };
+    }
+    const rawParts = query.ids
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (rawParts.length === 0) {
+      return { error: 'ids parameter must contain at least one id' };
+    }
+    if (rawParts.length > MAX_BATCH_IDS) {
+      return { error: `ids parameter cannot exceed ${MAX_BATCH_IDS} items` };
+    }
+    const uniqueIds = [...new Set(rawParts)];
+    for (const id of uniqueIds) {
+      if (!PERF_ID_RE.test(id)) {
+        return { error: `Invalid performance id in ids: ${id.slice(0, 32)}` };
+      }
+    }
+    return {
+      filter: {
+        $or: [
+          { id: { $in: uniqueIds } },
+          { kopisId: { $in: uniqueIds } },
+          { aliases: { $in: uniqueIds } },
+        ],
+      },
+      limit: uniqueIds.length,
+      skip: 0,
+      error: null,
+    };
+  }
+
   const textKeys = ['genre', 'venue', 'district', 'state', 'q', 'stdate', 'eddate'];
   for (const key of textKeys) {
     const val = query[key];
@@ -259,6 +297,7 @@ const performanceSchema = new mongoose.Schema(
   {
     id: { type: String, unique: true },
     kopisId: { type: String, sparse: true, index: true },
+    aliases: { type: [String], sparse: true, index: true },
     title: { type: String, required: true, index: true },
     normTitle: { type: String, index: true },
     startDate: { type: String, index: true },
@@ -291,7 +330,17 @@ Performance.on('index', (err) => {
   }
 });
 
-// Health check: returns 503 when DB disconnected or server is shutting down
+// Liveness probe: returns 200 whenever the Node process is accepting traffic
+app.get('/api/live', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const alive = !isShuttingDown;
+  res.status(alive ? 200 : 503).json({
+    status: alive ? 'OK' : 'SHUTTING_DOWN',
+    timestamp: new Date().toISOString(),
+  });
+});
+
+// Readiness check: returns 503 when DB disconnected or server is shutting down
 app.get('/api/health', (_req, res) => {
   const states = ['disconnected', 'connected', 'connecting', 'disconnecting'];
   const isHealthy = !isShuttingDown && mongoose.connection.readyState === 1;
@@ -333,7 +382,7 @@ app.get('/api/performances/:id', async (req, res) => {
     return res.status(400).json({ error: 'Invalid performance id' });
   }
   const perf = await Performance.findOne({
-    $or: [{ id: perfId }, { kopisId: perfId }],
+    $or: [{ id: perfId }, { kopisId: perfId }, { aliases: perfId }],
   })
     .maxTimeMS(QUERY_TIMEOUT_MS)
     .lean();

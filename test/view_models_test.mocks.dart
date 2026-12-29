@@ -52,6 +52,12 @@ class MockUartApiService extends _i1.Mock implements _i3.UartApiService {
           as String);
 
   @override
+  void close() => super.noSuchMethod(
+    Invocation.method(#close, []),
+    returnValueForMissingStub: null,
+  );
+
+  @override
   _i5.Future<List<_i2.Performance>> getPerformances({
     String? genre,
     String? venue,
@@ -87,4 +93,16 @@ class MockUartApiService extends _i1.Mock implements _i3.UartApiService {
             ),
           )
           as _i5.Future<_i2.PerformanceDetail>);
+
+  @override
+  _i5.Future<List<_i2.PerformanceDetail>> getPerformancesByIds(
+    List<String>? ids,
+  ) =>
+      (super.noSuchMethod(
+            Invocation.method(#getPerformancesByIds, [ids]),
+            returnValue: _i5.Future<List<_i2.PerformanceDetail>>.value(
+              <_i2.PerformanceDetail>[],
+            ),
+          )
+          as _i5.Future<List<_i2.PerformanceDetail>>);
 }

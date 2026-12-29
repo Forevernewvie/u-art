@@ -75,4 +75,43 @@ class UartApiService {
       'Failed to load performance detail from U-Art API (HTTP ${response.statusCode})',
     );
   }
+
+  Future<List<PerformanceDetail>> getPerformancesByIds(List<String> ids) async {
+    final cleaned = ids
+        .map((id) => id.trim())
+        .where((id) => id.isNotEmpty)
+        .toSet()
+        .toList();
+    if (cleaned.isEmpty) return [];
+
+    final results = <PerformanceDetail>[];
+    for (var i = 0; i < cleaned.length; i += 100) {
+      final chunk = cleaned.sublist(
+        i,
+        i + 100 > cleaned.length ? cleaned.length : i + 100,
+      );
+      final uri = Uri.parse(
+        '$baseUrl/api/performances',
+      ).replace(queryParameters: {'ids': chunk.join(',')});
+      final response = await _client.get(uri);
+      if (response.statusCode != 200) {
+        throw Exception(
+          'Failed to batch-load performances from U-Art API (HTTP ${response.statusCode})',
+        );
+      }
+      final decoded = json.decode(
+        utf8.decode(response.bodyBytes, allowMalformed: true),
+      );
+      if (decoded is! List<dynamic>) {
+        throw const FormatException('Unexpected batch response format');
+      }
+      results.addAll(
+        decoded
+            .whereType<Map<String, dynamic>>()
+            .map(PerformanceDetail.fromJson)
+            .where((p) => p.id.isNotEmpty),
+      );
+    }
+    return results;
+  }
 }

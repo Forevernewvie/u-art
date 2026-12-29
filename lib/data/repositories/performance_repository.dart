@@ -16,7 +16,7 @@ const String _defaultApiBaseUrl = String.fromEnvironment(
 const String _jungguOfficialUrl =
     'https://artscenter.junggu.ulsan.kr/01_Menu/01.do';
 const String _ucacOfficialUrl = 'https://ucac.ulsan.go.kr';
-const Duration _requestTimeout = Duration(seconds: 8);
+const Duration _requestTimeout = Duration(seconds: 20);
 final RegExp _partMarkerRe = RegExp(
   r'[\[(](오전|오후|저녁|낮|밤|마티네|\d+부|\d+회차?|\d{1,2}:\d{2}|(?:오전|오후)\s*\d+시)[\])]',
 );
@@ -470,7 +470,18 @@ class PerformanceRepository {
     final detail = await _service
         .getPerformanceDetail(id)
         .timeout(_requestTimeout);
+    return _applyOfficialFallback(detail);
+  }
 
+  Future<List<PerformanceDetail>> getPerformancesByIds(List<String> ids) async {
+    if (ids.isEmpty) return [];
+    final details = await _service
+        .getPerformancesByIds(ids)
+        .timeout(_requestTimeout);
+    return details.map(_applyOfficialFallback).toList();
+  }
+
+  PerformanceDetail _applyOfficialFallback(PerformanceDetail detail) {
     // Booking link normalization/deduplication lives solely in backend/crawler.
     // The client only supplies an official fallback URL when the list is empty.
     if (detail.bookingLinks.isNotEmpty) {
@@ -526,6 +537,7 @@ class PerformanceRepository {
       district: detail.district,
       bookingLinks: bookingLinks,
       detailImages: detail.detailImages,
+      aliases: detail.aliases,
     );
   }
 }

@@ -48,7 +48,7 @@ final class UartApiServiceProvider
   }
 }
 
-String _$uartApiServiceHash() => r'0e4b5a5d89529a43de6d4d675910a75c622d8c04';
+String _$uartApiServiceHash() => r'29f657c42d55602ebd6c3d6fb71d4b3a53c4eb31';
 
 @ProviderFor(performanceRepository)
 final performanceRepositoryProvider = PerformanceRepositoryProvider._();

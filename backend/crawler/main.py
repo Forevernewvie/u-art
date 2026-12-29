@@ -60,7 +60,7 @@ def send_email_report(success_count: int, fail_count: int, new_count: int, logs:
         print(f"Failed to send email report: {redact_secrets(str(e))}")
 
 
-def full_sync_job():
+def full_sync_job(send_email: bool = True):
     print(f"Starting full sync job at {now_kst().isoformat()}")
     total_success = total_fail = total_new = 0
     logs = ""
@@ -73,11 +73,32 @@ def full_sync_job():
         total_new += n
         logs += log
 
-    send_email_report(total_success, total_fail, total_new, logs)
+    if send_email:
+        send_email_report(total_success, total_fail, total_new, logs)
     print(
         f"Full sync job completed (success={total_success}, fail={total_fail}, updated={total_new})."
     )
     return total_success, total_fail, total_new
+
+
+def send_pipeline_report(
+    crawl_outcome: str,
+    dedup_outcome: str,
+    quality_outcome: str,
+    summary_text: str = "",
+):
+    logs = (
+        f"[Pipeline Status]\n"
+        f"- Crawler Sync: {crawl_outcome}\n"
+        f"- Deduplication: {dedup_outcome}\n"
+        f"- Data Quality Gate: {quality_outcome}\n"
+    )
+    if summary_text.strip():
+        logs += f"\n{summary_text.strip()}\n"
+    fail_count = sum(
+        1 for st in (crawl_outcome, dedup_outcome, quality_outcome) if st != "success"
+    )
+    send_email_report(0, fail_count, 0, logs)
 
 
 def _daemon_cycle():

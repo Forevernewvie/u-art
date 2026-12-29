@@ -21,7 +21,10 @@ class MockNotificationService extends NotificationService {
   int cancelCount = 0;
 
   @override
-  Future<void> initialize({bool requestPermissions = true}) async {}
+  Future<void> initialize({
+    bool requestPermissions = true,
+    void Function(String performanceId)? onNotificationTap,
+  }) async {}
 
   @override
   Future<void> cancelNotification(String id) async {
@@ -29,7 +32,10 @@ class MockNotificationService extends NotificationService {
   }
 
   @override
-  Future<void> scheduleD1Notification(PerformanceDetail detail) async {
+  Future<void> scheduleD1Notification(
+    PerformanceDetail detail, {
+    bool requestPermissions = true,
+  }) async {
     scheduleD1Count++;
   }
 }
@@ -135,15 +141,20 @@ void main() {
           district: '전체',
           bookingLinks: [],
           detailImages: [],
+          aliases: ['1'],
         );
         when(
-          mockService.getPerformanceDetail('1'),
-        ).thenAnswer((_) async => expiredDetail);
+          mockService.getPerformancesByIds(['1']),
+        ).thenAnswer((_) async => [expiredDetail]);
 
         final state = await container.read(
           bookmarkListViewModelProvider.future,
         );
         expect(state, isEmpty);
+        expect(
+          container.read(bookmarkListViewModelProvider.notifier).unavailableIds,
+          isEmpty,
+        );
 
         await Future.delayed(Duration.zero);
         expect(container.read(bookmarkProvider), isEmpty);
@@ -192,8 +203,8 @@ void main() {
         );
 
         when(
-          mockService.getPerformanceDetail('1'),
-        ).thenAnswer((_) async => emptyEnd);
+          mockService.getPerformancesByIds(any),
+        ).thenAnswer((_) async => [emptyEnd, hyphenFuture]);
         when(
           mockService.getPerformanceDetail('2'),
         ).thenAnswer((_) async => hyphenFuture);
@@ -209,36 +220,113 @@ void main() {
       },
     );
 
-    test('BookmarkListViewModel returns valid details', () async {
-      final validDetail = PerformanceDetail(
-        id: '2',
-        title: 'T',
-        startDate: '2099.01.01',
-        endDate: '2099.01.01',
-        venue: 'V',
-        cast: 'C',
-        runtime: 'R',
-        timeGuidance: 'TG',
-        ageLimit: 'A',
-        price: 'P',
-        posterUrl: 'P',
-        genre: 'G',
-        state: '공연예정',
-        district: '전체',
-        bookingLinks: [],
-        detailImages: [],
-      );
-      when(
-        mockService.getPerformanceDetail('2'),
-      ).thenAnswer((_) async => validDetail);
-      await container.read(bookmarkProvider.notifier).toggleBookmark('2');
+    test(
+      'BookmarkListViewModel returns valid details and tracks missing IDs for cleanup',
+      () async {
+        final validDetail = PerformanceDetail(
+          id: '2',
+          title: 'T',
+          startDate: '2099.01.01',
+          endDate: '2099.01.01',
+          venue: 'V',
+          cast: 'C',
+          runtime: 'R',
+          timeGuidance: 'TG',
+          ageLimit: 'A',
+          price: 'P',
+          posterUrl: 'P',
+          genre: 'G',
+          state: '공연예정',
+          district: '전체',
+          bookingLinks: [],
+          detailImages: [],
+        );
+        when(
+          mockService.getPerformanceDetail('2'),
+        ).thenAnswer((_) async => validDetail);
+        await container.read(bookmarkProvider.notifier).toggleBookmark('2');
 
-      when(mockService.getPerformanceDetail('1')).thenThrow(Exception('Error'));
+        when(
+          mockService.getPerformancesByIds(['1', '2']),
+        ).thenAnswer((_) async => [validDetail]);
 
-      final state = await container.read(bookmarkListViewModelProvider.future);
-      expect(state.length, 1);
-      expect(state.first.id, '2');
-    });
+        final state = await container.read(
+          bookmarkListViewModelProvider.future,
+        );
+        expect(state.length, 1);
+        expect(state.first.id, '2');
+
+        final notifier = container.read(bookmarkListViewModelProvider.notifier);
+        expect(notifier.unavailableIds, ['1']);
+
+        when(
+          mockService.getPerformancesByIds(['2']),
+        ).thenAnswer((_) async => [validDetail]);
+        await notifier.removeUnavailableBookmarks();
+        expect(container.read(bookmarkProvider), ['2']);
+        expect(notifier.unavailableIds, isEmpty);
+      },
+    );
+
+    test(
+      'BookmarkListViewModel deduplicates alias bookmarks and propagates batch errors',
+      () async {
+        await bookmarkRepo.toggleBookmark('PF1');
+        container.invalidate(bookmarkProvider);
+        expect(container.read(bookmarkProvider), ['1', 'PF1']);
+
+        final canonical = PerformanceDetail(
+          id: 'PF1',
+          title: '통합 공연',
+          startDate: '2099.05.01',
+          endDate: '2099.05.02',
+          venue: 'V',
+          cast: 'C',
+          runtime: 'R',
+          timeGuidance: 'TG',
+          ageLimit: 'A',
+          price: 'P',
+          posterUrl: 'P',
+          genre: 'G',
+          state: '공연예정',
+          district: '전체',
+          bookingLinks: [],
+          detailImages: [],
+          aliases: ['1'],
+        );
+        when(
+          mockService.getPerformancesByIds(['1', 'PF1']),
+        ).thenAnswer((_) async => [canonical]);
+
+        final state = await container.read(
+          bookmarkListViewModelProvider.future,
+        );
+        expect(state.length, 1);
+        expect(state.first.id, 'PF1');
+
+        when(
+          mockService.getPerformancesByIds(['1', 'PF1']),
+        ).thenThrow(Exception('network down'));
+        final errorContainer = ProviderContainer(
+          retry: (_, _) => null,
+          overrides: [
+            uartApiServiceProvider.overrideWithValue(mockService),
+            bookmarkRepositoryProvider.overrideWithValue(bookmarkRepo),
+            notificationServiceProvider.overrideWithValue(mockNotiService),
+          ],
+        );
+        addTearDown(errorContainer.dispose);
+        final sub = errorContainer.listen(
+          bookmarkListViewModelProvider,
+          (_, _) {},
+        );
+        addTearDown(sub.close);
+        await expectLater(
+          errorContainer.read(bookmarkListViewModelProvider.future),
+          throwsException,
+        );
+      },
+    );
 
     test(
       'SearchViewModel searches with query, venue name, and genre',
