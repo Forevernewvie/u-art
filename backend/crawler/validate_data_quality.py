@@ -125,8 +125,19 @@ def evaluate_data_quality(docs: list[dict], today_str: str) -> tuple[list[str], 
                 ok, reason = _validate_url(past_poster)
                 if not ok and reason.startswith(("unsafe_scheme:", "malformed")):
                     hard_errors.append(f"Past show unsafe posterUrl ({reason}): {doc_id} ({past_poster})")
+            past_detail_images = doc.get("detailImages")
+            if past_detail_images is not None and not isinstance(past_detail_images, list):
+                hard_errors.append(f"Past show detailImages is not a list on {doc_id}")
+            elif isinstance(past_detail_images, list):
+                for pimg in past_detail_images:
+                    if pimg:
+                        ok, reason = _validate_url(str(pimg))
+                        if not ok and reason.startswith(("unsafe_scheme:", "malformed")):
+                            hard_errors.append(f"Past show unsafe detailImages ({reason}): {doc_id} ({pimg})")
             past_links = doc.get("bookingLinks")
-            if isinstance(past_links, list):
+            if past_links is not None and not isinstance(past_links, list):
+                hard_errors.append(f"Past show bookingLinks is not a list on {doc_id}")
+            elif isinstance(past_links, list):
                 for pl in past_links:
                     if isinstance(pl, dict):
                         purl = str(pl.get("url") or "").strip()

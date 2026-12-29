@@ -310,7 +310,12 @@ def parse_date_range(raw_date: str, today: datetime | None = None) -> tuple[str,
         md = _parse_short_md(parts[0])
         if not md:
             return "", ""
-        sy_guess = ref.year + 1 if (ref.month >= 11 and md[0] <= 2) else ref.year
+        if ref.month >= 11 and md[0] <= 2:
+            sy_guess = ref.year + 1
+        elif ref.month <= 2 and md[0] >= 11:
+            sy_guess = ref.year - 1
+        else:
+            sy_guess = ref.year
         try:
             s_obj = date(sy_guess, md[0], md[1])
             start_date = f"{s_obj.year:04d}.{s_obj.month:02d}.{s_obj.day:02d}"
@@ -794,16 +799,27 @@ class BaseCrawler(abc.ABC):
                     "bookingLinks": merged_links,
                     "updatedAt": now_utc,
                 }
+                crawled_donors = [perf, *extra_docs]
                 for field in DETAIL_TEXT_FIELDS:
-                    if _clean_text(perf.get(field)) and not _clean_text(target_doc.get(field)):
-                        update_fields[field] = perf.get(field)
-                if perf.get("detailImages") and not target_doc.get("detailImages"):
-                    update_fields["detailImages"] = perf.get("detailImages")
-                if "(" in (perf.get("venue") or "") and "(" not in (target_doc.get("venue") or ""):
-                    update_fields["venue"] = perf.get("venue")
-                    mapped = map_venue_to_district(perf.get("venue") or "")
-                    if mapped != "전체":
-                        update_fields["district"] = mapped
+                    if not _clean_text(target_doc.get(field)):
+                        for donor in crawled_donors:
+                            if _clean_text(donor.get(field)):
+                                update_fields[field] = donor.get(field)
+                                break
+                if not target_doc.get("detailImages"):
+                    for donor in crawled_donors:
+                        if donor.get("detailImages"):
+                            update_fields["detailImages"] = donor.get("detailImages")
+                            break
+                if "(" not in (target_doc.get("venue") or ""):
+                    for donor in crawled_donors:
+                        donor_venue = normalize_venue_name(donor.get("venue") or "")
+                        if "(" in donor_venue:
+                            update_fields["venue"] = donor_venue
+                            mapped = map_venue_to_district(donor_venue)
+                            if mapped != "전체":
+                                update_fields["district"] = mapped
+                            break
                 if extra_docs:
                     self.performances.delete_many({"_id": {"$in": [d["_id"] for d in extra_docs]}})
                 self.performances.update_one(

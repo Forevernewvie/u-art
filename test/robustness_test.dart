@@ -449,6 +449,14 @@ void main() {
           normalizeBookingUrl('http://www.ticketlink.co.kr:80/product/1'),
           'https://www.ticketlink.co.kr/product/1',
         );
+        expect(
+          normalizeMediaUrl('http://www.kopis.or.kr:8080/a.jpg'),
+          'https://kopis.or.kr/a.jpg',
+        );
+        expect(
+          normalizeBookingUrl('http://evil.com@www.ticketlink.co.kr/product/1'),
+          'https://www.ticketlink.co.kr/product/1',
+        );
         expect(normalizeMediaUrl('http:///foo'), '');
         expect(
           Performance.fromJson({

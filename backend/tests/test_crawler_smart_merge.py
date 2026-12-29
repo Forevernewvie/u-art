@@ -1352,3 +1352,53 @@ def test_cycle_e_round2_regressions():
     assert any("PAST_XSS" in e and "unsafe_scheme" in e for e in errs)
     assert any("BAD_TYPES" in e and "malformed" in e for e in errs)
     assert any("BAD_TYPES" in e and "not a list" in e for e in errs)
+
+    # 8. Cycle G: Jan/Feb Dec rollover & CRAWLED -> KOPIS extra_docs metadata retention
+    assert parse_date_range("12.28 ~ 01.05", datetime(2027, 1, 2)) == (
+        "2026.12.28",
+        "2027.01.05",
+    )
+    mc2 = mongomock.MongoClient().uart
+    mc2.performances.insert_many(
+        [
+            {
+                "id": "crawled_keep",
+                "source": "CRAWLED",
+                "title": "메타 보존 공연",
+                "startDate": "2027.02.10",
+                "endDate": "2027.02.10",
+                "venue": "중구문화의전당 (함월홀)",
+                "runtime": "90분",
+                "ageLimit": "8세 이상",
+                "detailImages": ["https://artscenter.junggu.ulsan.kr/d.jpg"],
+                "bookingLinks": [],
+            },
+            {
+                "id": "PF_KEEP",
+                "kopisId": "PF_KEEP",
+                "source": "KOPIS",
+                "title": "메타 보존 공연 [울산]",
+                "startDate": "2027.02.10",
+                "endDate": "2027.02.10",
+                "venue": "중구문화의전당",
+                "bookingLinks": [],
+            },
+        ]
+    )
+    MockBaseCrawler(mc2).save_performance(
+        {
+            "id": "crawled_keep",
+            "source": "CRAWLED",
+            "title": "메타 보존 공연",
+            "startDate": "2027.02.10",
+            "endDate": "2027.02.10",
+            "venue": "중구문화의전당",
+            "bookingLinks": [],
+        }
+    )
+    kept_kopis = mc2.performances.find_one({"id": "PF_KEEP"})
+    assert kept_kopis is not None
+    assert kept_kopis["runtime"] == "90분"
+    assert kept_kopis["ageLimit"] == "8세 이상"
+    assert kept_kopis["detailImages"] == ["https://artscenter.junggu.ulsan.kr/d.jpg"]
+    assert kept_kopis["venue"] == "중구문화의전당 (함월홀)"

@@ -362,7 +362,11 @@ app.use((err, _req, res, next) => {
   const isUriError = err instanceof URIError;
   const status = isUriError ? 400 : isClientError ? candidateStatus : 500;
 
-  if (err?.name === 'MongoNotConnectedError' || err?.name === 'MongoServerSelectionError') {
+  if (
+    err?.name === 'MongoNotConnectedError' ||
+    err?.name === 'MongoServerSelectionError' ||
+    err?.name === 'MongooseServerSelectionError'
+  ) {
     console.warn('MongoDB unavailable during request:', sanitizeLog(err?.message || err));
     return res.status(503).json({ error: 'Database unavailable' });
   }

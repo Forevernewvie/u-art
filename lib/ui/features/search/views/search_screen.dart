@@ -362,9 +362,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                               ),
                             ),
                             TextButton(
-                              onPressed: () => ref
-                                  .read(searchViewModelProvider.notifier)
-                                  .refresh(),
+                              onPressed: _handleRefresh,
                               child: const Text('재시도'),
                             ),
                           ],

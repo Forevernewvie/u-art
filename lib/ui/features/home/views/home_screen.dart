@@ -76,9 +76,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           ),
                           const SizedBox(height: 8),
                           TextButton(
-                            onPressed: () => ref
-                                .read(homeViewModelProvider.notifier)
-                                .refresh(),
+                            onPressed: _handleRefresh,
                             child: const Text('새로고침'),
                           ),
                         ],
@@ -350,9 +348,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         ),
                         const SizedBox(height: 8),
                         TextButton(
-                          onPressed: () => ref
-                              .read(homeViewModelProvider.notifier)
-                              .refresh(),
+                          onPressed: _handleRefresh,
                           child: const Text('재시도'),
                         ),
                       ],

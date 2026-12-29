@@ -123,7 +123,7 @@ class UcacCrawler(BaseCrawler):
                 if (
                     "per_sn=" in booking_url
                     and booking_url != UCAC_LIST_URL
-                    and (booking_host == "ulsan.go.kr" or booking_host.endswith(".ulsan.go.kr"))
+                    and booking_host in ("www.ulsan.go.kr", "ucac.ulsan.go.kr")
                 ):
                     try:
                         meta = self._fetch_detail_meta(session, booking_url)

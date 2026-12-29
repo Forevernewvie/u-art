@@ -59,6 +59,7 @@ class SearchViewModel extends _$SearchViewModel {
   Future<List<Performance>>? _inFlightLoad;
   int _loadEpoch = 0;
   int _requestSeq = 0;
+  int _refreshSeq = 0;
   String _lastQuery = '';
   String _lastGenre = '전체';
   String _lastDistrict = '전체';
@@ -128,12 +129,31 @@ class SearchViewModel extends _$SearchViewModel {
 
     if (!_hasLoaded) {
       state = const AsyncValue.loading();
+      final loadEpochAtStart = _loadEpoch;
       final res = await AsyncValue.guard(() async {
         final loaded = await _ensureLoaded();
-        return _filterPerformances(loaded, query, genre, district);
+        return (
+          epoch: _loadEpoch,
+          items: _filterPerformances(loaded, query, genre, district),
+        );
       });
-      if (!ref.mounted || seq != _requestSeq) return;
-      state = res;
+      if (!ref.mounted ||
+          seq != _requestSeq ||
+          _loadEpoch > loadEpochAtStart + 1) {
+        return;
+      }
+      if (res.hasValue) {
+        state = AsyncValue.data(
+          _filterPerformances(
+            _cachedAllPerformances,
+            _lastQuery,
+            _lastGenre,
+            _lastDistrict,
+          ),
+        );
+      } else {
+        state = AsyncValue.error(res.error!, res.stackTrace!);
+      }
     } else {
       final filtered = _filterPerformances(
         _cachedAllPerformances,
@@ -149,6 +169,8 @@ class SearchViewModel extends _$SearchViewModel {
 
   Future<String?> refresh() async {
     if (!ref.mounted) return null;
+    final refreshSeq = ++_refreshSeq;
+    ++_requestSeq;
     if (!state.hasValue) {
       state = const AsyncValue.loading();
     }
@@ -161,7 +183,7 @@ class SearchViewModel extends _$SearchViewModel {
         _lastDistrict,
       );
     });
-    if (!ref.mounted) return null;
+    if (!ref.mounted || refreshSeq != _refreshSeq) return null;
     if (res.hasError && state.hasValue) {
       return '최신 공연 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.';
     }

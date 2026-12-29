@@ -9,6 +9,7 @@ import 'package:u_art/data/services/notification_service.dart';
 class MockFlutterLocalNotificationsPlugin extends Mock
     implements FlutterLocalNotificationsPlugin {
   AndroidScheduleMode? lastScheduleMode;
+  InitializationSettings? lastInitSettings;
   int zonedScheduleCallCount = 0;
   int cancelCallCount = 0;
 
@@ -19,6 +20,7 @@ class MockFlutterLocalNotificationsPlugin extends Mock
     DidReceiveBackgroundNotificationResponseCallback?
     onDidReceiveBackgroundNotificationResponse,
   }) async {
+    lastInitSettings = settings;
     return true;
   }
 
@@ -134,10 +136,52 @@ void main() {
       expect(mockPlugin.zonedScheduleCallCount, 0);
     });
 
-    test('cancelNotification cancels scheduled notification', () async {
-      await service.cancelNotification('1');
-      expect(mockPlugin.cancelCallCount, 1);
-    });
+    test(
+      'cancelNotification initializes silently without OS permission prompt',
+      () async {
+        await service.cancelNotification('1');
+        expect(mockPlugin.cancelCallCount, 1);
+        final darwin = mockPlugin.lastInitSettings?.iOS;
+        expect(darwin, isNotNull);
+        expect(darwin!.requestAlertPermission, isFalse);
+        expect(darwin.requestBadgePermission, isFalse);
+        expect(darwin.requestSoundPermission, isFalse);
+      },
+    );
+
+    test(
+      'scheduleD1Notification skips cancelled show and stableNotificationId stays 31-bit',
+      () async {
+        const cancelled = PerformanceDetail(
+          id: 'PF_CANCEL',
+          title: '취소 공연',
+          startDate: '2099.12.31',
+          endDate: '2099.12.31',
+          venue: 'V',
+          cast: 'C',
+          runtime: 'R',
+          timeGuidance: 'TG',
+          ageLimit: 'A',
+          price: 'P',
+          posterUrl: 'P',
+          genre: 'G',
+          state: '공연취소',
+          district: '남구',
+          bookingLinks: [],
+          detailImages: [],
+        );
+        await service.scheduleD1Notification(cancelled);
+        expect(mockPlugin.zonedScheduleCallCount, 0);
+
+        final emptyId = stableNotificationId('');
+        expect(emptyId, greaterThan(0));
+        expect(emptyId, lessThanOrEqualTo(0x7fffffff));
+        expect(
+          stableNotificationId('PF305766'),
+          stableNotificationId('PF305766'),
+        );
+      },
+    );
 
     test('notificationServiceProvider provides service', () {
       final container = ProviderContainer();

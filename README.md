@@ -3,8 +3,8 @@
 ![Flutter Version](https://img.shields.io/badge/Flutter-3.41-blue?logo=flutter)
 ![Dart Version](https://img.shields.io/badge/Dart-3.11-0175C2?logo=dart)
 ![Node API](https://img.shields.io/badge/Express-5.3%20%7C%20Mongoose%209-339933?logo=node.js)
-![Coverage](https://img.shields.io/badge/Coverage-98.70%25-brightgreen)
-![Tests](https://img.shields.io/badge/Full--Stack%20Tests-103%2F103%20Passed-success)
+![Coverage](https://img.shields.io/badge/Coverage-89.31%25-brightgreen)
+![Tests](https://img.shields.io/badge/Full--Stack%20Tests-117%2F117%20Passed-success)
 ![CI/CD](https://github.com/Forevernewvie/u-art/actions/workflows/ci.yml/badge.svg)
 
 U-Art는 울산 시민들을 위한 **맞춤형 문화예술 공연 통합 플랫폼**입니다. KOPIS(공연예술통합전산망) 공공 API(목록 + 상세)와 울산 관내 공연장(중구문화의전당, 울산문화예술회관 등) 데이터를 클라우드 배치 크롤러로 수집·병합하여 제공합니다.
@@ -46,9 +46,9 @@ flowchart TD
 
 ## 🛠️ 기술 스택 (Tech Stack)
 
-- **Frontend (Mobile)**: Flutter 3.41, Dart 3.11 (`strict-casts`, `strict-raw-types`), Riverpod, GoRouter, SharedPreferences, CachedNetworkImage
-- **Backend (API)**: Node.js 22 (ESM), Express 5.3, Mongoose 9.13 (Render Web Service, `/api/health` 비민감 응답, 정규식 이스케이프·비문자열 쿼리 차단, 중앙 에러 핸들러)
-- **Crawler**: Python 3.12+, Requests (HTTPS 검증 + Session), BeautifulSoup4, PyMongo (GitHub Actions 6시간 스케줄 실행)
+- **Frontend (Mobile)**: Flutter 3.41, Dart 3.11 (`strict-casts`, `strict-raw-types`, `ko_KR` 로컬라이제이션), Riverpod, GoRouter, SharedPreferences, CachedNetworkImage
+- **Backend (API)**: Node.js 22 (ESM), Express 5.3, Mongoose 9.13 (Render Docker non-root `USER node`, 보안 헤더·엄격 입력 검증·`maxTimeMS`·`503` 헬스체크·JSON 404·결정론적 페이지네이션)
+- **Crawler**: Python 3.12+, Requests (HTTPS 검증 + Retry Session + `resp.content` 바이트 파싱), BeautifulSoup4, PyMongo (GitHub Actions `TZ: Asia/Seoul` 6시간 스케줄 + `deduplicate.py` 백업 보관 한도 + `validate_data_quality.py` 품질 게이트)
 - **Database**: MongoDB Atlas
 - **CI/CD**: GitHub Actions (`ci.yml`, `crawler.yml`, `release.yml`)
 
@@ -77,8 +77,8 @@ flutter test integration_test/app_e2e_test.dart -d <device-id>
 
 - **포맷팅**: `dart format --output=none --set-exit-if-changed lib test integration_test` 통과
 - **정적 분석**: `flutter analyze` ➔ **0 Warnings, 0 Errors**
-- **테스트 현황**: **103 / 103 전원 통과** (Flutter 77 + Python 16 + Node.js 10) + `integration_test` (iPhone 17 Pro iOS 26.2 통과)
-- **라인 커버리지**: **98.70%** (`833 / 844` 라인, `.g.dart` 제외)
+- **테스트 현황**: **117 / 117 전원 통과** (Flutter 82 + Python 26 + Node.js 9) + `integration_test` (iPhone 17 Pro iOS 26.2 통과)
+- **라인 커버리지**: **89.31%** (`1212 / 1357` 라인, `.g.dart` 제외)
 
 ---
 

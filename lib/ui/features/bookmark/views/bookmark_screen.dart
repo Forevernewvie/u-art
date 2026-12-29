@@ -7,6 +7,18 @@ import '../view_models/bookmark_list_view_model.dart';
 class BookmarkScreen extends ConsumerWidget {
   const BookmarkScreen({super.key});
 
+  Future<void> _handleRefresh(BuildContext context, WidgetRef ref) async {
+    try {
+      final _ = await ref.refresh(bookmarkListViewModelProvider.future);
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('찜 목록을 새로고침하지 못했습니다. 잠시 후 다시 시도해 주세요.')),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(bookmarkListViewModelProvider);
@@ -19,8 +31,7 @@ class BookmarkScreen extends ConsumerWidget {
         data: (performances) {
           if (performances.isEmpty) {
             return RefreshIndicator(
-              onRefresh: () =>
-                  ref.refresh(bookmarkListViewModelProvider.future),
+              onRefresh: () => _handleRefresh(context, ref),
               child: CustomScrollView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 slivers: [
@@ -64,7 +75,7 @@ class BookmarkScreen extends ConsumerWidget {
           }
 
           return RefreshIndicator(
-            onRefresh: () => ref.refresh(bookmarkListViewModelProvider.future),
+            onRefresh: () => _handleRefresh(context, ref),
             child: GridView.builder(
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.all(16),
@@ -157,7 +168,7 @@ class BookmarkScreen extends ConsumerWidget {
         },
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (err, stack) => RefreshIndicator(
-          onRefresh: () => ref.refresh(bookmarkListViewModelProvider.future),
+          onRefresh: () => _handleRefresh(context, ref),
           child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [

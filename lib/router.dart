@@ -11,6 +11,22 @@ final rootNavigatorKey = GlobalKey<NavigatorState>();
 final GoRouter appRouter = GoRouter(
   navigatorKey: rootNavigatorKey,
   initialLocation: '/home',
+  errorBuilder: (context, state) => Scaffold(
+    appBar: AppBar(title: const Text('U-Art')),
+    body: Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const Text('요청한 페이지를 찾을 수 없습니다.'),
+          const SizedBox(height: 12),
+          TextButton(
+            onPressed: () => context.go('/home'),
+            child: const Text('홈으로 이동'),
+          ),
+        ],
+      ),
+    ),
+  ),
   routes: [
     StatefulShellRoute.indexedStack(
       builder: (context, state, navigationShell) {

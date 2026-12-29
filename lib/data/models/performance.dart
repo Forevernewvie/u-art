@@ -64,6 +64,22 @@ String _normalizePrice(Object? raw) {
   return value.isNotEmpty ? value : _defaultPriceFallback;
 }
 
+Uri _buildCleanUri(
+  Uri uri, {
+  required String scheme,
+  required String host,
+  required bool stripPort,
+}) {
+  return Uri(
+    scheme: scheme,
+    host: host,
+    port: stripPort ? null : (uri.hasPort ? uri.port : null),
+    path: uri.path,
+    query: uri.hasQuery ? uri.query : null,
+    fragment: uri.hasFragment ? uri.fragment : null,
+  );
+}
+
 /// Upgrades legacy KOPIS/known HTTP media URLs to canonical HTTPS and rejects non-HTTP(S).
 String normalizeMediaUrl(String raw) {
   final cleaned = _cleanString(raw);
@@ -75,22 +91,27 @@ String normalizeMediaUrl(String raw) {
   final host = uri.host.toLowerCase();
   if (host.isEmpty) return '';
   if (host == 'www.kopis.or.kr' || host == 'kopis.or.kr') {
-    return uri
-        .replace(scheme: 'https', host: 'kopis.or.kr', port: null)
-        .toString();
+    return _buildCleanUri(
+      uri,
+      scheme: 'https',
+      host: 'kopis.or.kr',
+      stripPort: true,
+    ).toString();
   }
   if (scheme == 'http' && _httpsUpgradeHosts.contains(host)) {
-    return uri
-        .replace(
-          scheme: 'https',
-          host: host,
-          port: (uri.hasPort && uri.port == 80)
-              ? null
-              : (uri.hasPort ? uri.port : null),
-        )
-        .toString();
+    return _buildCleanUri(
+      uri,
+      scheme: 'https',
+      host: host,
+      stripPort: uri.hasPort && uri.port == 80,
+    ).toString();
   }
-  return uri.replace(scheme: scheme, host: host).toString();
+  return _buildCleanUri(
+    uri,
+    scheme: scheme,
+    host: host,
+    stripPort: false,
+  ).toString();
 }
 
 /// Upgrades known HTTPS-capable ticketing URLs from HTTP to HTTPS and rejects unsafe schemes.
@@ -104,17 +125,19 @@ String normalizeBookingUrl(String raw) {
   final host = uri.host.toLowerCase();
   if (host.isEmpty) return '';
   if (scheme == 'http' && _httpsUpgradeHosts.contains(host)) {
-    return uri
-        .replace(
-          scheme: 'https',
-          host: host,
-          port: (uri.hasPort && uri.port == 80)
-              ? null
-              : (uri.hasPort ? uri.port : null),
-        )
-        .toString();
+    return _buildCleanUri(
+      uri,
+      scheme: 'https',
+      host: host,
+      stripPort: uri.hasPort && uri.port == 80,
+    ).toString();
   }
-  return uri.replace(scheme: scheme, host: host).toString();
+  return _buildCleanUri(
+    uri,
+    scheme: scheme,
+    host: host,
+    stripPort: false,
+  ).toString();
 }
 
 /// Cleans duplicate KOPIS '(venue)' suffixes and stray whitespace inside parentheses.

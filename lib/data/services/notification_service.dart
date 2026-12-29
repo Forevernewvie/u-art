@@ -21,7 +21,7 @@ int stableNotificationId(String performanceId) {
         ((lo * 0x0193) + (((hi * 0x0193 + lo * 0x0100) & 0xffff) << 16)) &
         0x7fffffff;
   }
-  return hash == 0 ? 1 : hash;
+  return (hash & 0x7fffffff) == 0 ? 1 : (hash & 0x7fffffff);
 }
 
 class NotificationService {

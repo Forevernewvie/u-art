@@ -379,13 +379,20 @@ class DetailScreen extends ConsumerWidget {
                         hasBooking
                             ? (detail.bookingLinks.length > 1
                                   ? '예매처 바로가기 (${detail.bookingLinks.length}곳)'
-                                  : (detail.bookingLinks.first.name.contains(
-                                              '안내',
-                                            ) ||
-                                            detail.bookingLinks.first.name
-                                                .contains('홈페이지')
-                                        ? '공연장 안내 바로가기'
-                                        : '지금 예매하기'))
+                                  : (() {
+                                      final linkName =
+                                          detail.bookingLinks.first.name;
+                                      if (linkName.contains('불가') ||
+                                          linkName.contains('마감') ||
+                                          linkName.contains('종료')) {
+                                        return '예매 마감 / 안내 확인';
+                                      }
+                                      if (linkName.contains('안내') ||
+                                          linkName.contains('홈페이지')) {
+                                        return '공연장 안내 바로가기';
+                                      }
+                                      return '지금 예매하기';
+                                    })())
                             : '현장 발권 / 공연장 문의 요망',
                         style: const TextStyle(
                           fontSize: 16,

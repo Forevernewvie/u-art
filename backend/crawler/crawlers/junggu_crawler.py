@@ -37,7 +37,7 @@ def _extract_prc_value(li) -> str:
             return m.group(1)
     for a in li.select("a[href*='prcValue=']"):
         href = a.get("href") or ""
-        m = re.search(r"prcValue=([A-Za-z0-9]+)", href)
+        m = re.search(r"prcValue=([A-Za-z0-9_-]+)", href)
         if m:
             return m.group(1)
     return ""
