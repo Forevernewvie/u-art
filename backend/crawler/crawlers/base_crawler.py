@@ -1,11 +1,9 @@
 import abc
-from datetime import datetime
+from datetime import datetime, timezone
 from pymongo import MongoClient
 import os
 import re
 import hashlib
-
-MONGO_URI = os.getenv("MONGO_URI", "mongodb://root:examplepassword@db:27017/uart?authSource=admin")
 
 def canonical_date(d_str: str) -> str:
     """Normalizes YYYY-MM-DD or YYYY.MM.DD to YYYY.MM.DD."""
@@ -114,7 +112,10 @@ def merge_booking_links(links_a: list, links_b: list) -> list:
 
 class BaseCrawler(abc.ABC):
     def __init__(self):
-        self.client = MongoClient(MONGO_URI)
+        mongo_uri = os.getenv("MONGO_URI", "").strip()
+        if not mongo_uri:
+            raise RuntimeError("MONGO_URI environment variable is required")
+        self.client = MongoClient(mongo_uri)
         self.db = self.client.uart
         self.performances = self.db.performances
         self.success_count = 0
@@ -132,7 +133,8 @@ class BaseCrawler(abc.ABC):
 
         # Ensure unique, stable deterministic ID
         if not perf.get("id"):
-            h = hashlib.md5(f"{perf.get('venue')}_{perf.get('normTitle')}_{start_d}".encode()).hexdigest()[:12]
+            raw_key = f"{perf.get('venue')}_{perf.get('normTitle')}_{start_d}".encode()
+            h = hashlib.md5(raw_key, usedforsecurity=False).hexdigest()[:12]
             perf["id"] = f"{perf.get('source', 'CRAWLED').lower()}_{h}"
 
         # 1. Search by date variations (dot and hyphen)
@@ -154,7 +156,7 @@ class BaseCrawler(abc.ABC):
             target_doc = kopis_targets[0] if kopis_targets else matching_docs[0]
             extra_docs = [d for d in matching_docs if d["_id"] != target_doc["_id"]]
 
-        perf["updatedAt"] = datetime.now()
+        perf["updatedAt"] = datetime.now(timezone.utc)
 
         if target_doc:
             existing_source = target_doc.get("source", "CRAWLED")
@@ -199,7 +201,7 @@ class BaseCrawler(abc.ABC):
                 # KOPIS baseline is preserved; update official direct links (1st), price, detailed venue & sold out flag
                 update_fields = {
                     "bookingLinks": merged_links,
-                    "updatedAt": datetime.now()
+                    "updatedAt": datetime.now(timezone.utc)
                 }
                 if perf.get("price") and not target_doc.get("price"):
                     update_fields["price"] = perf.get("price")

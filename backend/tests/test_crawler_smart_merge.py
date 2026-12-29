@@ -319,4 +319,164 @@ def test_smart_merge_ginginbam_synthesis():
     assert merged["bookingLinks"][0]["name"] == "중구문화의전당 예매"
 
 
+def test_kopis_crawler_requires_api_key_and_paginates_over_https(monkeypatch):
+    """KopisCrawler requires KOPIS_API_KEY and paginates over HTTPS."""
+    import responses as resp_lib
+
+    mock_db = mongomock.MongoClient().uart
+    crawler = KopisCrawler.__new__(KopisCrawler)
+    crawler.client = None
+    crawler.db = mock_db
+    crawler.performances = mock_db.performances
+    crawler.success_count = 0
+    crawler.updated_count = 0
+    crawler.error_log = ""
+    crawler.api_key = ""
+
+    with pytest.raises(ValueError, match="KOPIS_API_KEY"):
+        crawler.fetch_data()
+
+    crawler.api_key = "test-key"
+
+    def build_xml(items):
+        body = "".join(
+            f"<db><mt20id>{perf_id}</mt20id><prfnm>{title}</prfnm>"
+            f"<prfpdfrom>{date}</prfpdfrom><prfpdto>{date}</prfpdto>"
+            f"<fcltynm>울산문화예술회관</fcltynm><poster></poster>"
+            f"<genrenm>클래식</genrenm><prfstate>공연예정</prfstate></db>"
+            for perf_id, title, date in items
+        )
+        return f"<dbs>{body}</dbs>"
+
+    page1_items = [
+        (f"PF{i:03d}", f"연주{i}", f"2027.01.{(i % 28) + 1:02d}") for i in range(100)
+    ]
+    page2_items = [("PF100", "독주100", "2027.02.14")]
+
+    with resp_lib.RequestsMock() as rsps:
+        rsps.add(
+            resp_lib.GET,
+            "https://kopis.or.kr/openApi/restful/pblprfr",
+            body=build_xml(page1_items),
+            status=200,
+        )
+        rsps.add(
+            resp_lib.GET,
+            "https://kopis.or.kr/openApi/restful/pblprfr",
+            body=build_xml(page2_items),
+            status=200,
+        )
+        crawler.fetch_data()
+        assert len(rsps.calls) == 2
+
+    assert crawler.success_count == 101
+    assert mock_db.performances.find_one({"id": "PF100"}) is not None
+
+
+def test_junggu_crawler_parses_without_hardcoded_soldout():
+    """JungGuCrawler must not force sold-out based on hardcoded performance titles."""
+    import responses as resp_lib
+
+    mock_db = mongomock.MongoClient().uart
+    crawler = JungGuCrawler.__new__(JungGuCrawler)
+    crawler.client = None
+    crawler.db = mock_db
+    crawler.performances = mock_db.performances
+    crawler.success_count = 0
+    crawler.updated_count = 0
+    crawler.error_log = ""
+
+    html = """
+    <ul class="board_list">
+      <li>
+        <div class="title_info">입과손스튜디오 &lt;긴긴밤&gt;</div>
+        <div class="img_box"><img src="/poster.jpg" alt="긴긴밤 포스터" /></div>
+        <div class="date_info">2027-01-10 ~ 2027-01-11</div>
+        <div class="genre_info">국악</div>
+        <div class="where_info">함월홀</div>
+        <a class="buy_ticket_btn">예매</a>
+      </li>
+      <li>
+        <div class="title_info">신년 음악회 [매진]</div>
+        <div class="img_box"><img src="/newyear.jpg" alt="신년 음악회" /></div>
+        <div class="date_info">2027-01-20</div>
+        <div class="genre_info">클래식</div>
+        <div class="where_info">달빛마루</div>
+      </li>
+    </ul>
+    """
+    with resp_lib.RequestsMock() as rsps:
+        rsps.add(
+            resp_lib.GET,
+            "https://artscenter.junggu.ulsan.kr/01_Menu/01.do",
+            body=html,
+            status=200,
+        )
+        crawler.fetch_data()
+
+    docs = list(mock_db.performances.find({}).sort("startDate", 1))
+    assert len(docs) == 2
+    assert docs[0]["isSoldOut"] is False
+    assert docs[0]["state"] == "공연중"
+    assert docs[1]["isSoldOut"] is True
+    assert docs[1]["state"] == "매진"
+
+
+def test_ucac_crawler_parses_verified_https_list():
+    """UcacCrawler parses list items cleanly using verified HTTPS and date range completion."""
+    import responses as resp_lib
+    from crawlers.ucac_crawler import UcacCrawler
+
+    mock_db = mongomock.MongoClient().uart
+    crawler = UcacCrawler.__new__(UcacCrawler)
+    crawler.client = None
+    crawler.db = mock_db
+    crawler.performances = mock_db.performances
+    crawler.success_count = 0
+    crawler.updated_count = 0
+    crawler.error_log = ""
+
+    html = """
+    <ul class="list_in">
+      <li>
+        <div class="pf_title">울산 신년 콘서트</div>
+        <div class="img_zone"><img src="/ucac/poster.jpg" /></div>
+        <div class="btn_zone"></div>
+        <div class="date">2027.02.04 ~ 02.05</div>
+        <div class="loc">대공연장</div>
+        <div class="cate_field"><span>클래식</span></div>
+      </li>
+    </ul>
+    """
+    with resp_lib.RequestsMock() as rsps:
+        rsps.add(
+            resp_lib.GET,
+            "https://www.ulsan.go.kr/ucac/art/page.do?mnu_code=mnu001002",
+            body=html,
+            status=200,
+        )
+        crawler.fetch_data()
+
+    doc = mock_db.performances.find_one({})
+    assert doc is not None
+    assert doc["startDate"] == "2027.02.04"
+    assert doc["endDate"] == "2027.02.05"
+    assert doc["venue"] == "울산문화예술회관 (대공연장)"
+    assert doc["posterUrl"] == "https://www.ulsan.go.kr/ucac/poster.jpg"
+
+
+def test_main_email_report_skips_without_smtp_env(monkeypatch, capsys):
+    """send_email_report skips gracefully when SMTP env vars are not set."""
+    import main as crawler_main
+
+    monkeypatch.delenv("SMTP_USER", raising=False)
+    monkeypatch.delenv("SMTP_PASS", raising=False)
+    monkeypatch.delenv("REPORT_EMAIL", raising=False)
+
+    crawler_main.send_email_report(10, 0, 2, "ok")
+    captured = capsys.readouterr()
+    assert "skipping email report" in captured.out
+
+
+
 
